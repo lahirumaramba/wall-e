@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wall-e-genui"
+version = "0.1.0"
+description = "Declarative Generative UI (Agentic UI) for Pimoroni Inky Impression Spectra 6 E-Ink"
+requires-python = ">=3.12"
+dependencies = [
+    "pillow>=10.1.0",
+    "pydantic>=2.7.0",
+]
+
+[project.optional-dependencies]
+ai = [
+    "google-genai>=1.68.0",
+]
+pi = [
+    "inky>=2.3.0",
+    "gpiod>=2.4.0",
+    "gpiodevice>=0.0.5",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+genui = "genui.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/genui"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = ["-ra", "--strict-markers"]
+markers = [
+    "e2e: end-to-end tests",
+    "live: tests requiring live network or Gemini API",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["genui"]

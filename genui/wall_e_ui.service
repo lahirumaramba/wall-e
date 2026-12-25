@@ -1,0 +1,20 @@
+[Unit]
+Description=Wall-E GenUI - agentic declarative e-ink dashboard
+After=network-online.target sound.target
+Wants=network-online.target
+# Both projects drive the same display and buttons; only one may run at a time.
+Conflicts=wall-e.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/wall-e/genui
+EnvironmentFile=-/home/pi/wall-e/genui/.env
+ExecStart=/home/pi/.local/bin/uv run --project /home/pi/wall-e/genui genui daemon --mode auto --interval 1800 --push-inky --buttons
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
