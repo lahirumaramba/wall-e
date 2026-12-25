@@ -1,0 +1,28 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Virtual environments & tool caches
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local secrets & overrides
+.env
+.env.local
+
+# Runtime outputs & context cache
+genui_out/
+.cache/
+
+# OS files
+.DS_Store
+Thumbs.db
