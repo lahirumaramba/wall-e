@@ -1,0 +1,2260 @@
+"""Deterministic golden ContextBundle fixtures (F08) and gather_context() orchestrator."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from genui.config import GenUIConfig, Mode
+from genui.context import feeds as feeds_mod
+from genui.context import local_context as local_context_mod
+from genui.context import open_meteo as open_meteo_mod
+from genui.context.models import (
+    CommuteContext,
+    CommuteLeg,
+    ContextBundle,
+    DailyForecast,
+    DayPeriod,
+    FocusContext,
+    FocusTask,
+    HeadlineItem,
+    HourlyForecast,
+    ScheduleContext,
+    ScheduleEvent,
+    SystemContext,
+    WeatherContext,
+)
+from genui.schema import WeatherIconName
+
+FIXTURE_NAMES: tuple[str, ...] = (
+    "weather_sunny",
+    "weather_storm",
+    "morning_busy",
+    "focus_deep_work",
+    "paperzine_space",
+    "commute_rainy",
+)
+
+DEFAULT_FIXTURE_BY_MODE: dict[Mode, str] = {
+    Mode.WEATHER: "weather_sunny",
+    Mode.MORNING_BRIEF: "morning_busy",
+    Mode.FOCUS_HUD: "focus_deep_work",
+    Mode.PAPERZINE: "paperzine_space",
+    Mode.COMMUTE_GLANCE: "commute_rainy",
+    Mode.AUTO: "morning_busy",
+    Mode.PROMPT: "morning_busy",
+}
+
+_WEATHER_MODES: frozenset[Mode] = frozenset(
+    {Mode.WEATHER, Mode.MORNING_BRIEF, Mode.COMMUTE_GLANCE, Mode.AUTO, Mode.PROMPT}
+)
+_FEED_MODES: frozenset[Mode] = frozenset(
+    {Mode.MORNING_BRIEF, Mode.PAPERZINE, Mode.AUTO, Mode.PROMPT}
+)
+_FOCUS_MODES: frozenset[Mode] = frozenset(
+    {Mode.FOCUS_HUD, Mode.MORNING_BRIEF, Mode.AUTO, Mode.PROMPT}
+)
+
+
+def _pi_system(
+    *,
+    local_time_label: str,
+    local_date_label: str,
+    day_period: DayPeriod,
+    daylight_progress_pct: float,
+    daylight_remaining_minutes: int,
+    cpu_temp_c: float = 47.2,
+    cpu_load_1m: float = 0.24,
+    memory_used_mb: float = 186.0,
+    disk_used_pct: float = 34.8,
+    uptime_seconds: int = 312_420,
+    uptime_label: str = "3d 14h 47m",
+) -> SystemContext:
+    return SystemContext(
+        hostname="wall-e-pi",
+        platform="linux/aarch64",
+        is_raspberry_pi=True,
+        uptime_seconds=uptime_seconds,
+        uptime_label=uptime_label,
+        cpu_load_1m=cpu_load_1m,
+        cpu_temp_c=cpu_temp_c,
+        memory_used_mb=memory_used_mb,
+        memory_total_mb=512.0,
+        disk_used_pct=disk_used_pct,
+        daylight_progress_pct=daylight_progress_pct,
+        daylight_remaining_minutes=daylight_remaining_minutes,
+        local_time_label=local_time_label,
+        local_date_label=local_date_label,
+        day_period=day_period,
+    )
+
+
+def _build_hourly_series(
+    start_iso: str,
+    temps: list[float],
+    precip_probs: list[int],
+    *,
+    day_icon: WeatherIconName,
+    day_condition: str,
+    day_wmo: int,
+    night_icon: WeatherIconName = "moon_clear",
+    night_condition: str = "Clear night",
+    night_wmo: int = 0,
+    base_wind: float = 12.0,
+    precip_mm_scale: float = 0.0,
+    peak_uv: float = 6.0,
+) -> list[HourlyForecast]:
+    base_dt = datetime.fromisoformat(start_iso)
+    series: list[HourlyForecast] = []
+    for offset in range(24):
+        dt = base_dt + timedelta(hours=offset)
+        hour = dt.hour
+        is_day = 6 <= hour < 20
+        icon = day_icon if is_day else night_icon
+        condition = day_condition if is_day else night_condition
+        wmo_code = day_wmo if is_day else night_wmo
+        temp = temps[offset]
+        prob = precip_probs[offset]
+        precip_mm = round((prob / 100.0) * precip_mm_scale, 2) if precip_mm_scale > 0 else 0.0
+        uv = round(max(0.0, peak_uv * (1.0 - abs(hour - 13) / 7.0)), 1) if is_day else 0.0
+        series.append(
+            HourlyForecast(
+                time_iso=dt.strftime("%Y-%m-%dT%H:00"),
+                hour_label=dt.strftime("%Hh"),
+                temperature=temp,
+                feels_like=round(temp - (0.6 if base_wind < 25 else 2.4), 1),
+                precip_probability=prob,
+                precip_mm=precip_mm,
+                wind_speed=round(base_wind + (offset % 4) * 1.2, 1),
+                uv_index=uv,
+                wmo_code=wmo_code,
+                condition=condition,
+                icon=icon,
+                is_day=is_day,
+            )
+        )
+    return series
+
+
+def _fixture_weather_sunny() -> ContextBundle:
+    hourly = _build_hourly_series(
+        "2026-05-14T09:00",
+        temps=[
+            16.2,
+            17.8,
+            19.4,
+            20.6,
+            21.5,
+            22.0,
+            21.8,
+            21.0,
+            19.8,
+            18.4,
+            17.0,
+            15.6,
+            14.5,
+            13.8,
+            13.1,
+            12.6,
+            12.1,
+            11.8,
+            11.5,
+            11.7,
+            12.4,
+            13.6,
+            15.0,
+            16.5,
+        ],
+        precip_probs=[5] * 24,
+        day_icon="sun",
+        day_condition="Mostly sunny",
+        day_wmo=1,
+        base_wind=14.0,
+        peak_uv=6.8,
+    )
+    daily = [
+        DailyForecast(
+            date_iso="2026-05-14",
+            day_label="Thu",
+            temp_max=22.0,
+            temp_min=11.5,
+            precip_probability=5,
+            precip_sum_mm=0.0,
+            uv_index_max=6.8,
+            wind_speed_max=21.0,
+            sunrise_iso="2026-05-14T05:58",
+            sunset_iso="2026-05-14T20:13",
+            wmo_code=1,
+            condition="Mostly sunny",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-05-15",
+            day_label="Fri",
+            temp_max=20.4,
+            temp_min=11.2,
+            precip_probability=10,
+            precip_sum_mm=0.0,
+            uv_index_max=6.4,
+            wind_speed_max=19.5,
+            sunrise_iso="2026-05-15T05:57",
+            sunset_iso="2026-05-15T20:14",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-05-16",
+            day_label="Sat",
+            temp_max=23.1,
+            temp_min=12.0,
+            precip_probability=0,
+            precip_sum_mm=0.0,
+            uv_index_max=7.2,
+            wind_speed_max=16.0,
+            sunrise_iso="2026-05-16T05:56",
+            sunset_iso="2026-05-16T20:15",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-05-17",
+            day_label="Sun",
+            temp_max=18.2,
+            temp_min=10.8,
+            precip_probability=15,
+            precip_sum_mm=0.0,
+            uv_index_max=5.1,
+            wind_speed_max=23.0,
+            sunrise_iso="2026-05-17T05:55",
+            sunset_iso="2026-05-17T20:16",
+            wmo_code=45,
+            condition="Coastal fog",
+            icon="fog",
+        ),
+        DailyForecast(
+            date_iso="2026-05-18",
+            day_label="Mon",
+            temp_max=21.6,
+            temp_min=11.4,
+            precip_probability=5,
+            precip_sum_mm=0.0,
+            uv_index_max=6.9,
+            wind_speed_max=18.0,
+            sunrise_iso="2026-05-18T05:55",
+            sunset_iso="2026-05-18T20:16",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+    ]
+    return ContextBundle(
+        timestamp_iso="2026-05-14T09:30:00-07:00",
+        timezone="America/Los_Angeles",
+        location="San Francisco, CA",
+        weather=WeatherContext(
+            location="San Francisco, CA",
+            latitude=37.7749,
+            longitude=-122.4194,
+            timezone="America/Los_Angeles",
+            units="metric",
+            temperature=19.4,
+            feels_like=18.8,
+            temp_high=22.0,
+            temp_low=11.5,
+            humidity_pct=56,
+            wind_speed=15.4,
+            wind_direction_deg=295,
+            wind_direction="NW",
+            wind_gusts=22.0,
+            uv_index=6.2,
+            uv_index_max=6.8,
+            precip_probability=5,
+            precip_mm=0.0,
+            wmo_code=1,
+            condition="Mostly Sunny",
+            icon="sun",
+            is_day=True,
+            sunrise_iso="2026-05-14T05:58",
+            sunset_iso="2026-05-14T20:13",
+            hourly=hourly,
+            daily=daily,
+            source="fixture",
+            fetched_at_iso="2026-05-14T09:30:00-07:00",
+            stale=False,
+        ),
+        schedule=ScheduleContext(
+            date_iso="2026-05-14",
+            events=[
+                ScheduleEvent(
+                    title="Coffee walk on Embarcadero",
+                    start_iso="2026-05-14T10:30:00-07:00",
+                    end_iso="2026-05-14T11:15:00-07:00",
+                    time_label="10:30",
+                    location="Ferry Building",
+                    status="next",
+                    category="outdoors",
+                ),
+                ScheduleEvent(
+                    title="Prototype e-ink field readability test",
+                    start_iso="2026-05-14T13:30:00-07:00",
+                    end_iso="2026-05-14T15:00:00-07:00",
+                    time_label="13:30",
+                    location="Dolores Park",
+                    status="future",
+                    category="hardware",
+                ),
+                ScheduleEvent(
+                    title="Golden hour bike loop",
+                    start_iso="2026-05-14T18:15:00-07:00",
+                    end_iso="2026-05-14T19:30:00-07:00",
+                    time_label="18:15",
+                    location="Presidio",
+                    status="future",
+                    category="exercise",
+                ),
+            ],
+            next_event_title="Coffee walk on Embarcadero",
+            next_event_in_minutes=60,
+            busy_hours_today=3.5,
+            free_blocks=["11:15-13:30", "15:00-18:15"],
+            source="fixture",
+        ),
+        focus=FocusContext(
+            active=False,
+            session_name="Morning Planning",
+            objective="Verify outdoor Spectra 6 sunlight legibility",
+            mode_label="Standby",
+            elapsed_minutes=15,
+            target_minutes=45,
+            sessions_completed=1,
+            daily_session_goal=4,
+            streak_days=5,
+            do_not_disturb=False,
+            tasks=[
+                FocusTask(text="Pack portable battery bank", state="done", meta="5m"),
+                FocusTask(text="Review daylight palette contrast", state="active", meta="20m"),
+                FocusTask(text="Capture outdoor calibration photos", state="todo", meta="30m"),
+            ],
+            mantra="Clarity is earned by subtracting noise.",
+            mantra_attribution="Editorial Desk",
+        ),
+        headlines=[
+            HeadlineItem(
+                title="Clear Bay Area skies bring peak spring solar generation",
+                source="Bay Science Daily",
+                summary="High pressure offshore holds coastal marine layer away through Saturday.",
+                url="https://example.org/bay-science/spring-solar-peak",
+                published_iso="2026-05-14T08:15:00+00:00",
+                category="Climate",
+                reading_minutes=3,
+            ),
+            HeadlineItem(
+                title="Reflective color e-paper shines in direct midday sunlight",
+                source="Hardware Journal",
+                summary="Six-ink electrophoretic displays cut glare without backlit power draw.",
+                url="https://example.org/hardware-journal/reflective-color-epaper",
+                published_iso="2026-05-14T06:40:00+00:00",
+                category="Displays",
+                reading_minutes=4,
+            ),
+        ],
+        commute=CommuteContext(
+            origin="Mission District",
+            destination="Ferry Building",
+            primary_mode="bike",
+            total_duration_minutes=18,
+            normal_duration_minutes=18,
+            delay_minutes=0,
+            status="on_time",
+            recommended_departure="10:10",
+            estimated_arrival="10:28",
+            legs=[
+                CommuteLeg(
+                    mode="bike",
+                    line="Valencia -> Embarcadero Greenway",
+                    from_stop="Mission & 20th",
+                    to_stop="Ferry Plaza",
+                    departure_time="10:10",
+                    arrival_time="10:28",
+                    duration_minutes=18,
+                    status="on_time",
+                    note="Light west breeze",
+                )
+            ],
+            gear_checklist=["Sunglasses", "Light windbreaker", "Water bottle"],
+            source="fixture",
+        ),
+        system=_pi_system(
+            local_time_label="09:30",
+            local_date_label="Thu, May 14",
+            day_period="morning",
+            daylight_progress_pct=24.8,
+            daylight_remaining_minutes=643,
+        ),
+        notes=[
+            "Peak UV between 12:00 and 15:00 — sunscreen recommended.",
+            "Evening bay breeze drops temperatures near 14°C after 18:00.",
+        ],
+        provider_warnings=[],
+        is_fixture=True,
+        fixture_name="weather_sunny",
+    )
+
+
+def _fixture_weather_storm() -> ContextBundle:
+    hourly = _build_hourly_series(
+        "2026-11-18T14:00",
+        temps=[
+            8.2,
+            7.9,
+            7.5,
+            7.2,
+            6.8,
+            6.5,
+            6.2,
+            5.9,
+            5.6,
+            5.4,
+            5.2,
+            5.1,
+            5.0,
+            5.1,
+            5.3,
+            5.6,
+            6.1,
+            6.8,
+            7.4,
+            8.1,
+            8.8,
+            9.5,
+            10.1,
+            10.4,
+        ],
+        precip_probs=[
+            95,
+            95,
+            90,
+            90,
+            85,
+            85,
+            80,
+            75,
+            70,
+            65,
+            60,
+            55,
+            50,
+            45,
+            45,
+            50,
+            55,
+            60,
+            65,
+            65,
+            60,
+            55,
+            50,
+            45,
+        ],
+        day_icon="thunderstorm",
+        day_condition="Severe thunderstorm",
+        day_wmo=95,
+        night_icon="heavy_rain",
+        night_condition="Heavy rain",
+        night_wmo=65,
+        base_wind=46.0,
+        precip_mm_scale=4.2,
+        peak_uv=1.2,
+    )
+    daily = [
+        DailyForecast(
+            date_iso="2026-11-18",
+            day_label="Wed",
+            temp_max=10.5,
+            temp_min=5.0,
+            precip_probability=95,
+            precip_sum_mm=34.6,
+            uv_index_max=1.2,
+            wind_speed_max=65.0,
+            sunrise_iso="2026-11-18T07:22",
+            sunset_iso="2026-11-18T16:28",
+            wmo_code=95,
+            condition="Severe thunderstorm",
+            icon="thunderstorm",
+        ),
+        DailyForecast(
+            date_iso="2026-11-19",
+            day_label="Thu",
+            temp_max=10.2,
+            temp_min=5.4,
+            precip_probability=85,
+            precip_sum_mm=21.0,
+            uv_index_max=1.4,
+            wind_speed_max=42.0,
+            sunrise_iso="2026-11-19T07:23",
+            sunset_iso="2026-11-19T16:27",
+            wmo_code=65,
+            condition="Heavy rain",
+            icon="heavy_rain",
+        ),
+        DailyForecast(
+            date_iso="2026-11-20",
+            day_label="Fri",
+            temp_max=11.0,
+            temp_min=5.8,
+            precip_probability=65,
+            precip_sum_mm=9.4,
+            uv_index_max=1.8,
+            wind_speed_max=28.0,
+            sunrise_iso="2026-11-20T07:25",
+            sunset_iso="2026-11-20T16:26",
+            wmo_code=63,
+            condition="Moderate rain",
+            icon="rain",
+        ),
+        DailyForecast(
+            date_iso="2026-11-21",
+            day_label="Sat",
+            temp_max=11.8,
+            temp_min=6.0,
+            precip_probability=25,
+            precip_sum_mm=1.2,
+            uv_index_max=2.1,
+            wind_speed_max=18.0,
+            sunrise_iso="2026-11-21T07:26",
+            sunset_iso="2026-11-21T16:25",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-11-22",
+            day_label="Sun",
+            temp_max=12.4,
+            temp_min=5.2,
+            precip_probability=10,
+            precip_sum_mm=0.0,
+            uv_index_max=2.4,
+            wind_speed_max=12.0,
+            sunrise_iso="2026-11-22T07:27",
+            sunset_iso="2026-11-22T16:24",
+            wmo_code=1,
+            condition="Mainly clear",
+            icon="sun",
+        ),
+    ]
+    return ContextBundle(
+        timestamp_iso="2026-11-18T14:15:00-08:00",
+        timezone="America/Los_Angeles",
+        location="Seattle, WA",
+        weather=WeatherContext(
+            location="Seattle, WA",
+            latitude=47.6062,
+            longitude=-122.3321,
+            timezone="America/Los_Angeles",
+            units="metric",
+            temperature=8.2,
+            feels_like=4.5,
+            temp_high=10.5,
+            temp_low=5.0,
+            humidity_pct=92,
+            wind_speed=46.0,
+            wind_direction_deg=210,
+            wind_direction="SW",
+            wind_gusts=65.0,
+            uv_index=1.0,
+            uv_index_max=1.2,
+            precip_probability=95,
+            precip_mm=18.4,
+            wmo_code=95,
+            condition="Severe Thunderstorm",
+            icon="thunderstorm",
+            is_day=True,
+            sunrise_iso="2026-11-18T07:22",
+            sunset_iso="2026-11-18T16:28",
+            alert="Wind & Flood Advisory until 22:00 — gusts to 65 km/h",
+            hourly=hourly,
+            daily=daily,
+            source="fixture",
+            fetched_at_iso="2026-11-18T14:15:00-08:00",
+            stale=False,
+        ),
+        schedule=ScheduleContext(
+            date_iso="2026-11-18",
+            events=[
+                ScheduleEvent(
+                    title="Remote Architecture Sync (moved indoors)",
+                    start_iso="2026-11-18T14:00:00-08:00",
+                    end_iso="2026-11-18T14:45:00-08:00",
+                    time_label="14:00",
+                    location="Video Call",
+                    status="now",
+                    category="meeting",
+                ),
+                ScheduleEvent(
+                    title="UPS battery & Pi graceful shutdown test",
+                    start_iso="2026-11-18T15:30:00-08:00",
+                    end_iso="2026-11-18T16:15:00-08:00",
+                    time_label="15:30",
+                    location="Home Lab",
+                    status="next",
+                    category="hardware",
+                ),
+                ScheduleEvent(
+                    title="Storm watch & neighborhood check-in",
+                    start_iso="2026-11-18T18:00:00-08:00",
+                    end_iso="2026-11-18T18:30:00-08:00",
+                    time_label="18:00",
+                    location="Home",
+                    status="future",
+                    category="personal",
+                ),
+            ],
+            next_event_title="UPS battery & Pi graceful shutdown test",
+            next_event_in_minutes=75,
+            busy_hours_today=2.0,
+            free_blocks=["14:45-15:30", "16:15-18:00"],
+            source="fixture",
+        ),
+        focus=FocusContext(
+            active=True,
+            session_name="Storm Resilience Lab",
+            objective="Verify offline cache fallback during power or ISP outage",
+            mode_label="Indoor Sprint",
+            elapsed_minutes=20,
+            target_minutes=45,
+            sessions_completed=2,
+            daily_session_goal=4,
+            streak_days=4,
+            do_not_disturb=False,
+            tasks=[
+                FocusTask(text="Charge backup battery packs", state="done", meta="100%"),
+                FocusTask(text="Test stale weather cache fallback", state="active", meta="Now"),
+                FocusTask(text="Secure patio gear before gusts peak", state="warn", meta="Urgent"),
+            ],
+            mantra="Prepare calmly before the squall arrives.",
+        ),
+        headlines=[
+            HeadlineItem(
+                title="Atmospheric river brings high winds and heavy rain to Puget Sound",
+                source="Northwest Weather Desk",
+                summary="Coastal gusts could reach 65 km/h with localized urban street pooling.",
+                url="https://example.org/nw-weather/puget-sound-storm-advisory",
+                published_iso="2026-11-18T21:30:00+00:00",
+                category="Weather",
+                reading_minutes=2,
+            ),
+            HeadlineItem(
+                title="Utility crews stage extra teams ahead of evening wind peak",
+                source="Seattle Grid Monitor",
+                summary="Residents advised to keep flashlights and offline radios ready.",
+                url="https://example.org/seattle-grid/crew-staging-update",
+                published_iso="2026-11-18T20:10:00+00:00",
+                category="Infrastructure",
+                reading_minutes=3,
+            ),
+            HeadlineItem(
+                title="Puget Sound ferry routes operate on storm contingency schedule",
+                source="Transit Bulletin",
+                summary="High swells delay Bainbridge and Bremerton sailings by 20 minutes.",
+                url="https://example.org/transit-bulletin/ferry-storm-schedule",
+                published_iso="2026-11-18T19:45:00+00:00",
+                category="Transit",
+                reading_minutes=2,
+            ),
+        ],
+        commute=CommuteContext(
+            origin="South Lake Union",
+            destination="Bainbridge Terminal",
+            primary_mode="transit",
+            total_duration_minutes=68,
+            normal_duration_minutes=46,
+            delay_minutes=22,
+            status="major_delay",
+            recommended_departure="16:45",
+            estimated_arrival="17:53",
+            legs=[
+                CommuteLeg(
+                    mode="train",
+                    line="1 Line Link Light Rail",
+                    from_stop="Westlake",
+                    to_stop="Pioneer Square",
+                    departure_time="16:52",
+                    arrival_time="17:02",
+                    duration_minutes=10,
+                    delay_minutes=4,
+                    status="delayed",
+                    note="Wet rail speed restriction",
+                ),
+                CommuteLeg(
+                    mode="ferry",
+                    line="Bainbridge Ferry",
+                    from_stop="Colman Dock",
+                    to_stop="Bainbridge",
+                    departure_time="17:15",
+                    arrival_time="17:53",
+                    duration_minutes=38,
+                    delay_minutes=18,
+                    status="delayed",
+                    note="High wind gusts in Elliott Bay",
+                ),
+            ],
+            advisory="Consider working from home — gale gusts & ferry delays.",
+            gear_checklist=["Waterproof shell", "Power bank", "Flashlight"],
+            source="fixture",
+        ),
+        system=_pi_system(
+            local_time_label="14:15",
+            local_date_label="Wed, Nov 18",
+            day_period="afternoon",
+            daylight_progress_pct=75.6,
+            daylight_remaining_minutes=133,
+            cpu_temp_c=44.6,
+        ),
+        notes=[
+            "Avoid waterfront parks until wind advisory expires at 22:00.",
+            "Keep offline cache warm in case broadband drops overnight.",
+        ],
+        provider_warnings=[],
+        is_fixture=True,
+        fixture_name="weather_storm",
+    )
+
+
+def _fixture_morning_busy() -> ContextBundle:
+    hourly = _build_hourly_series(
+        "2026-04-21T07:00",
+        temps=[
+            11.8,
+            13.0,
+            14.2,
+            15.8,
+            17.3,
+            18.6,
+            19.7,
+            20.5,
+            20.3,
+            19.6,
+            18.4,
+            17.0,
+            15.5,
+            14.2,
+            13.3,
+            12.6,
+            12.0,
+            11.5,
+            11.0,
+            10.6,
+            10.2,
+            10.0,
+            10.4,
+            11.1,
+        ],
+        precip_probs=[
+            10,
+            10,
+            15,
+            15,
+            10,
+            10,
+            5,
+            5,
+            5,
+            5,
+            10,
+            10,
+            15,
+            15,
+            10,
+            10,
+            10,
+            10,
+            10,
+            10,
+            10,
+            10,
+            10,
+            10,
+        ],
+        day_icon="partly_cloudy",
+        day_condition="Partly cloudy",
+        day_wmo=2,
+        base_wind=11.0,
+        peak_uv=5.8,
+    )
+    daily = [
+        DailyForecast(
+            date_iso="2026-04-21",
+            day_label="Tue",
+            temp_max=20.5,
+            temp_min=10.0,
+            precip_probability=15,
+            precip_sum_mm=0.0,
+            uv_index_max=5.8,
+            wind_speed_max=18.0,
+            sunrise_iso="2026-04-21T06:24",
+            sunset_iso="2026-04-21T19:51",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-04-22",
+            day_label="Wed",
+            temp_max=21.2,
+            temp_min=10.4,
+            precip_probability=10,
+            precip_sum_mm=0.0,
+            uv_index_max=6.2,
+            wind_speed_max=16.5,
+            sunrise_iso="2026-04-22T06:23",
+            sunset_iso="2026-04-22T19:52",
+            wmo_code=1,
+            condition="Mainly clear",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-04-23",
+            day_label="Thu",
+            temp_max=18.9,
+            temp_min=9.8,
+            precip_probability=35,
+            precip_sum_mm=1.8,
+            uv_index_max=4.9,
+            wind_speed_max=22.0,
+            sunrise_iso="2026-04-23T06:22",
+            sunset_iso="2026-04-23T19:53",
+            wmo_code=51,
+            condition="Light drizzle",
+            icon="drizzle",
+        ),
+        DailyForecast(
+            date_iso="2026-04-24",
+            day_label="Fri",
+            temp_max=19.4,
+            temp_min=10.1,
+            precip_probability=15,
+            precip_sum_mm=0.0,
+            uv_index_max=5.7,
+            wind_speed_max=17.0,
+            sunrise_iso="2026-04-24T06:20",
+            sunset_iso="2026-04-24T19:54",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-04-25",
+            day_label="Sat",
+            temp_max=22.0,
+            temp_min=11.0,
+            precip_probability=5,
+            precip_sum_mm=0.0,
+            uv_index_max=6.6,
+            wind_speed_max=14.0,
+            sunrise_iso="2026-04-25T06:19",
+            sunset_iso="2026-04-25T19:55",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+    ]
+    return ContextBundle(
+        timestamp_iso="2026-04-21T07:45:00-07:00",
+        timezone="America/Los_Angeles",
+        location="San Francisco, CA",
+        weather=WeatherContext(
+            location="San Francisco, CA",
+            latitude=37.7749,
+            longitude=-122.4194,
+            timezone="America/Los_Angeles",
+            units="metric",
+            temperature=14.2,
+            feels_like=13.6,
+            temp_high=20.5,
+            temp_low=10.0,
+            humidity_pct=68,
+            wind_speed=11.8,
+            wind_direction_deg=270,
+            wind_direction="W",
+            uv_index=2.1,
+            uv_index_max=5.8,
+            precip_probability=15,
+            precip_mm=0.0,
+            wmo_code=2,
+            condition="Partly Cloudy",
+            icon="partly_cloudy",
+            is_day=True,
+            sunrise_iso="2026-04-21T06:24",
+            sunset_iso="2026-04-21T19:51",
+            hourly=hourly,
+            daily=daily,
+            source="fixture",
+            fetched_at_iso="2026-04-21T07:45:00-07:00",
+            stale=False,
+        ),
+        schedule=ScheduleContext(
+            date_iso="2026-04-21",
+            events=[
+                ScheduleEvent(
+                    title="Platform Standup",
+                    start_iso="2026-04-21T08:30:00-07:00",
+                    end_iso="2026-04-21T08:50:00-07:00",
+                    time_label="08:30",
+                    location="Room 4B / Meet",
+                    status="next",
+                    category="standup",
+                ),
+                ScheduleEvent(
+                    title="Agentic UI Architecture Review",
+                    start_iso="2026-04-21T09:30:00-07:00",
+                    end_iso="2026-04-21T10:30:00-07:00",
+                    time_label="09:30",
+                    location="Boardroom North",
+                    status="future",
+                    category="review",
+                ),
+                ScheduleEvent(
+                    title="Hardware Bench: Inky E673 Palette Check",
+                    start_iso="2026-04-21T11:00:00-07:00",
+                    end_iso="2026-04-21T12:00:00-07:00",
+                    time_label="11:00",
+                    location="Maker Lab",
+                    status="future",
+                    category="hardware",
+                ),
+                ScheduleEvent(
+                    title="Team Lunch",
+                    start_iso="2026-04-21T12:30:00-07:00",
+                    end_iso="2026-04-21T13:30:00-07:00",
+                    time_label="12:30",
+                    location="South Park",
+                    status="future",
+                    category="social",
+                ),
+                ScheduleEvent(
+                    title="Spectra 6 Design Critique",
+                    start_iso="2026-04-21T14:00:00-07:00",
+                    end_iso="2026-04-21T15:00:00-07:00",
+                    time_label="14:00",
+                    location="Studio C",
+                    status="future",
+                    category="design",
+                ),
+                ScheduleEvent(
+                    title="Sprint Retro & Demo Prep",
+                    start_iso="2026-04-21T16:30:00-07:00",
+                    end_iso="2026-04-21T17:15:00-07:00",
+                    time_label="16:30",
+                    location="Room 4B",
+                    status="future",
+                    category="retro",
+                ),
+            ],
+            next_event_title="Platform Standup",
+            next_event_in_minutes=45,
+            busy_hours_today=5.1,
+            free_blocks=["08:50-09:30", "15:00-16:30"],
+            source="fixture",
+        ),
+        focus=FocusContext(
+            active=False,
+            session_name="Morning Launch",
+            objective="Finalize architecture slides before 09:30 review",
+            mode_label="Morning Brief",
+            elapsed_minutes=20,
+            target_minutes=45,
+            sessions_completed=1,
+            daily_session_goal=4,
+            streak_days=6,
+            do_not_disturb=False,
+            tasks=[
+                FocusTask(text="Verify nightly CI build green", state="done", meta="07:30"),
+                FocusTask(text="Finalize architecture review notes", state="active", meta="P1"),
+                FocusTask(text="Bring Spectra 6 panel to Hardware Lab", state="todo", meta="11:00"),
+                FocusTask(text="Send sprint demo invite", state="todo", meta="15:30"),
+            ],
+            mantra="Protect the first focused hour before meetings start.",
+        ),
+        headlines=[
+            HeadlineItem(
+                title="Open-weight edge models hit new efficiency milestone on ARM SBCs",
+                source="Systems Weekly",
+                summary="Quantized inference pipelines cut idle RAM footprints under 256 MB.",
+                url="https://example.org/systems-weekly/arm-sbc-inference",
+                published_iso="2026-04-21T12:30:00+00:00",
+                category="AI",
+                reading_minutes=4,
+            ),
+            HeadlineItem(
+                title="Declarative UI schemas gain traction for ambient hardware",
+                source="Embedded Design",
+                summary=(
+                    "Bounded AST catalogs let agents compose interfaces without browser engines."
+                ),
+                url="https://example.org/embedded-design/declarative-ambient-ui",
+                published_iso="2026-04-21T11:15:00+00:00",
+                category="UI",
+                reading_minutes=5,
+            ),
+            HeadlineItem(
+                title="Bay Area transit agencies align contactless fare transfers",
+                source="Metro Dispatch",
+                summary="Unified transfer credits roll out across BART, Muni, and Caltrain.",
+                url="https://example.org/metro-dispatch/contactless-transfers",
+                published_iso="2026-04-21T10:05:00+00:00",
+                category="Transit",
+                reading_minutes=2,
+            ),
+            HeadlineItem(
+                title="Spring ocean upwelling cools coastal afternoons across Northern California",
+                source="Pacific Climate Wire",
+                summary="Brisk onshore breezes keep afternoon highs mild near the bay.",
+                url="https://example.org/pacific-climate/spring-upwelling",
+                published_iso="2026-04-21T09:00:00+00:00",
+                category="Weather",
+                reading_minutes=3,
+            ),
+        ],
+        commute=CommuteContext(
+            origin="24th St Mission",
+            destination="Montgomery St Office",
+            primary_mode="transit",
+            total_duration_minutes=32,
+            normal_duration_minutes=30,
+            delay_minutes=2,
+            status="on_time",
+            recommended_departure="07:55",
+            estimated_arrival="08:27",
+            legs=[
+                CommuteLeg(
+                    mode="walk",
+                    line="Walk to BART",
+                    from_stop="Home",
+                    to_stop="24th St Mission BART",
+                    departure_time="07:55",
+                    arrival_time="08:03",
+                    duration_minutes=8,
+                    status="on_time",
+                ),
+                CommuteLeg(
+                    mode="subway",
+                    line="BART Antioch Line",
+                    from_stop="24th St Mission",
+                    to_stop="Montgomery St",
+                    departure_time="08:06",
+                    arrival_time="08:18",
+                    duration_minutes=12,
+                    delay_minutes=2,
+                    status="on_time",
+                ),
+                CommuteLeg(
+                    mode="walk",
+                    line="Walk to Office",
+                    from_stop="Montgomery St",
+                    to_stop="Studio Building",
+                    departure_time="08:18",
+                    arrival_time="08:27",
+                    duration_minutes=9,
+                    status="on_time",
+                ),
+            ],
+            gear_checklist=["Badge", "Laptop + USB-C charger", "Light jacket"],
+            source="fixture",
+        ),
+        system=_pi_system(
+            local_time_label="07:45",
+            local_date_label="Tue, Apr 21",
+            day_period="morning",
+            daylight_progress_pct=10.0,
+            daylight_remaining_minutes=726,
+        ),
+        notes=[
+            "Six meetings scheduled — guard 15:00-16:30 block for demo polish.",
+            "Bring 7.3-inch Inky frame to Maker Lab at 11:00.",
+        ],
+        provider_warnings=[],
+        is_fixture=True,
+        fixture_name="morning_busy",
+    )
+
+
+def _fixture_focus_deep_work() -> ContextBundle:
+    hourly = _build_hourly_series(
+        "2026-06-03T10:00",
+        temps=[
+            15.6,
+            16.0,
+            16.8,
+            17.6,
+            18.4,
+            19.0,
+            18.8,
+            18.2,
+            17.4,
+            16.3,
+            15.1,
+            14.2,
+            13.4,
+            12.8,
+            12.2,
+            11.7,
+            11.3,
+            11.0,
+            11.2,
+            11.8,
+            12.6,
+            13.5,
+            14.4,
+            15.2,
+        ],
+        precip_probs=[
+            15,
+            15,
+            20,
+            20,
+            15,
+            15,
+            10,
+            10,
+            10,
+            15,
+            20,
+            20,
+            20,
+            15,
+            15,
+            15,
+            10,
+            10,
+            10,
+            10,
+            15,
+            15,
+            15,
+            15,
+        ],
+        day_icon="cloud",
+        day_condition="Light cloud",
+        day_wmo=3,
+        night_icon="cloud",
+        night_condition="Overcast",
+        night_wmo=3,
+        base_wind=9.0,
+        peak_uv=4.5,
+    )
+    daily = [
+        DailyForecast(
+            date_iso="2026-06-03",
+            day_label="Wed",
+            temp_max=19.0,
+            temp_min=11.0,
+            precip_probability=20,
+            precip_sum_mm=0.0,
+            uv_index_max=4.5,
+            wind_speed_max=14.0,
+            sunrise_iso="2026-06-03T05:24",
+            sunset_iso="2026-06-03T20:54",
+            wmo_code=3,
+            condition="Light cloud",
+            icon="cloud",
+        ),
+        DailyForecast(
+            date_iso="2026-06-04",
+            day_label="Thu",
+            temp_max=21.0,
+            temp_min=11.5,
+            precip_probability=10,
+            precip_sum_mm=0.0,
+            uv_index_max=6.0,
+            wind_speed_max=12.0,
+            sunrise_iso="2026-06-04T05:24",
+            sunset_iso="2026-06-04T20:55",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-06-05",
+            day_label="Fri",
+            temp_max=23.2,
+            temp_min=12.0,
+            precip_probability=5,
+            precip_sum_mm=0.0,
+            uv_index_max=6.8,
+            wind_speed_max=11.0,
+            sunrise_iso="2026-06-05T05:23",
+            sunset_iso="2026-06-05T20:56",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-06-06",
+            day_label="Sat",
+            temp_max=20.4,
+            temp_min=11.2,
+            precip_probability=35,
+            precip_sum_mm=2.2,
+            uv_index_max=5.0,
+            wind_speed_max=16.0,
+            sunrise_iso="2026-06-06T05:23",
+            sunset_iso="2026-06-06T20:56",
+            wmo_code=61,
+            condition="Slight rain",
+            icon="rain",
+        ),
+        DailyForecast(
+            date_iso="2026-06-07",
+            day_label="Sun",
+            temp_max=19.8,
+            temp_min=10.6,
+            precip_probability=20,
+            precip_sum_mm=0.4,
+            uv_index_max=5.5,
+            wind_speed_max=13.0,
+            sunrise_iso="2026-06-07T05:23",
+            sunset_iso="2026-06-07T20:57",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+    ]
+    return ContextBundle(
+        timestamp_iso="2026-06-03T10:20:00-07:00",
+        timezone="America/Los_Angeles",
+        location="Portland, OR",
+        weather=WeatherContext(
+            location="Portland, OR",
+            latitude=45.5152,
+            longitude=-122.6784,
+            timezone="America/Los_Angeles",
+            units="metric",
+            temperature=16.0,
+            feels_like=15.8,
+            temp_high=19.0,
+            temp_low=11.0,
+            humidity_pct=64,
+            wind_speed=9.2,
+            wind_direction_deg=315,
+            wind_direction="NW",
+            uv_index=3.4,
+            uv_index_max=4.5,
+            precip_probability=20,
+            precip_mm=0.0,
+            wmo_code=3,
+            condition="Light Cloud",
+            icon="cloud",
+            is_day=True,
+            sunrise_iso="2026-06-03T05:24",
+            sunset_iso="2026-06-03T20:54",
+            hourly=hourly,
+            daily=daily,
+            source="fixture",
+            fetched_at_iso="2026-06-03T10:20:00-07:00",
+            stale=False,
+        ),
+        schedule=ScheduleContext(
+            date_iso="2026-06-03",
+            events=[
+                ScheduleEvent(
+                    title="Deep Work Block: Constraint Solver",
+                    start_iso="2026-06-03T09:30:00-07:00",
+                    end_iso="2026-06-03T11:30:00-07:00",
+                    time_label="09:30",
+                    location="Home Studio",
+                    status="now",
+                    category="deep_work",
+                ),
+                ScheduleEvent(
+                    title="Midday Riverfront Walk",
+                    start_iso="2026-06-03T12:15:00-07:00",
+                    end_iso="2026-06-03T12:45:00-07:00",
+                    time_label="12:15",
+                    location="Eastbank Esplanade",
+                    status="next",
+                    category="break",
+                ),
+                ScheduleEvent(
+                    title="Async PR & Design Reviews",
+                    start_iso="2026-06-03T14:30:00-07:00",
+                    end_iso="2026-06-03T15:30:00-07:00",
+                    time_label="14:30",
+                    location="Desk",
+                    status="future",
+                    category="review",
+                ),
+            ],
+            next_event_title="Midday Riverfront Walk",
+            next_event_in_minutes=115,
+            busy_hours_today=3.5,
+            free_blocks=["11:30-12:15", "12:45-14:30", "15:30-18:00"],
+            source="fixture",
+        ),
+        focus=FocusContext(
+            active=True,
+            session_name="Deep Work",
+            objective="Ship two-pass e-ink constraint solver",
+            mode_label="Deep Work",
+            elapsed_minutes=32,
+            target_minutes=50,
+            sessions_completed=2,
+            daily_session_goal=4,
+            streak_days=11,
+            do_not_disturb=True,
+            tasks=[
+                FocusTask(text="Write bottom-up Pillow measurement pass", state="done", meta="25m"),
+                FocusTask(
+                    text="Verify zero bounding-box overlap invariant", state="done", meta="15m"
+                ),
+                FocusTask(
+                    text="Tune compact typography truncation rules", state="active", meta="18m"
+                ),
+                FocusTask(text="Add 4-profile display regression tests", state="todo", meta="20m"),
+                FocusTask(text="Run full ruff and mypy verification", state="todo", meta="10m"),
+            ],
+            mantra="One hard problem solved cleanly beats ten half-finished tabs.",
+            mantra_attribution="Deep Work Protocol",
+        ),
+        headlines=[
+            HeadlineItem(
+                title="Calm ambient displays reduce context-switching fatigue in developer studies",
+                source="Human Factors Lab",
+                summary=(
+                    "Glanceable e-ink HUDs preserve flow compared to backlit notification feeds."
+                ),
+                url="https://example.org/human-factors/ambient-eink-flow",
+                published_iso="2026-06-03T15:00:00+00:00",
+                category="Productivity",
+                reading_minutes=5,
+            ),
+            HeadlineItem(
+                title="Swiss grid typography principles for small low-DPI screens",
+                source="Type Foundry Notes",
+                summary="Strict baseline rhythm and generous margins improve scan speed.",
+                url="https://example.org/type-foundry/swiss-grid-small-screens",
+                published_iso="2026-06-03T13:10:00+00:00",
+                category="Typography",
+                reading_minutes=6,
+            ),
+        ],
+        commute=CommuteContext(
+            origin="Home Studio",
+            destination="Coffee Roaster & Post Office",
+            primary_mode="bike",
+            total_duration_minutes=12,
+            normal_duration_minutes=12,
+            delay_minutes=0,
+            status="on_time",
+            recommended_departure="12:15",
+            estimated_arrival="12:27",
+            legs=[
+                CommuteLeg(
+                    mode="bike",
+                    line="Clinton St Neighborhood Greenway",
+                    from_stop="SE 34th",
+                    to_stop="SE Division",
+                    departure_time="12:15",
+                    arrival_time="12:27",
+                    duration_minutes=12,
+                    status="on_time",
+                    note="Flat quiet street",
+                )
+            ],
+            gear_checklist=["Bike lock", "Tote bag"],
+            source="fixture",
+        ),
+        system=_pi_system(
+            local_time_label="10:20",
+            local_date_label="Wed, Jun 03",
+            day_period="morning",
+            daylight_progress_pct=31.8,
+            daylight_remaining_minutes=634,
+            cpu_temp_c=46.1,
+            cpu_load_1m=0.18,
+        ),
+        notes=[
+            "Do Not Disturb active until 11:30 — Slack and phone silenced.",
+            "Stretch and hydrate during the 10-minute break after block 3.",
+        ],
+        provider_warnings=[],
+        is_fixture=True,
+        fixture_name="focus_deep_work",
+    )
+
+
+def _fixture_paperzine_space() -> ContextBundle:
+    hourly = _build_hourly_series(
+        "2026-07-20T08:00",
+        temps=[
+            21.5,
+            23.5,
+            25.4,
+            27.2,
+            29.0,
+            30.2,
+            31.0,
+            30.8,
+            29.6,
+            28.0,
+            26.2,
+            24.4,
+            22.8,
+            21.5,
+            20.4,
+            19.6,
+            18.9,
+            18.3,
+            17.8,
+            17.5,
+            17.7,
+            18.4,
+            19.6,
+            21.0,
+        ],
+        precip_probs=[0] * 24,
+        day_icon="sun",
+        day_condition="Clear sky",
+        day_wmo=0,
+        base_wind=8.5,
+        peak_uv=9.2,
+    )
+    daily = [
+        DailyForecast(
+            date_iso="2026-07-20",
+            day_label="Mon",
+            temp_max=31.0,
+            temp_min=17.5,
+            precip_probability=0,
+            precip_sum_mm=0.0,
+            uv_index_max=9.2,
+            wind_speed_max=15.0,
+            sunrise_iso="2026-07-20T05:54",
+            sunset_iso="2026-07-20T20:01",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-07-21",
+            day_label="Tue",
+            temp_max=32.1,
+            temp_min=18.0,
+            precip_probability=0,
+            precip_sum_mm=0.0,
+            uv_index_max=9.4,
+            wind_speed_max=14.0,
+            sunrise_iso="2026-07-21T05:55",
+            sunset_iso="2026-07-21T20:00",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-07-22",
+            day_label="Wed",
+            temp_max=30.4,
+            temp_min=17.2,
+            precip_probability=0,
+            precip_sum_mm=0.0,
+            uv_index_max=9.0,
+            wind_speed_max=16.0,
+            sunrise_iso="2026-07-22T05:56",
+            sunset_iso="2026-07-22T20:00",
+            wmo_code=1,
+            condition="Mainly clear",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-07-23",
+            day_label="Thu",
+            temp_max=29.2,
+            temp_min=16.8,
+            precip_probability=5,
+            precip_sum_mm=0.0,
+            uv_index_max=8.8,
+            wind_speed_max=15.0,
+            sunrise_iso="2026-07-23T05:56",
+            sunset_iso="2026-07-23T19:59",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-07-24",
+            day_label="Fri",
+            temp_max=30.8,
+            temp_min=17.4,
+            precip_probability=0,
+            precip_sum_mm=0.0,
+            uv_index_max=9.1,
+            wind_speed_max=13.5,
+            sunrise_iso="2026-07-24T05:57",
+            sunset_iso="2026-07-24T19:58",
+            wmo_code=0,
+            condition="Clear sky",
+            icon="sun",
+        ),
+    ]
+    return ContextBundle(
+        timestamp_iso="2026-07-20T08:00:00-07:00",
+        timezone="America/Los_Angeles",
+        location="Pasadena, CA",
+        weather=WeatherContext(
+            location="Pasadena, CA",
+            latitude=34.1478,
+            longitude=-118.1445,
+            timezone="America/Los_Angeles",
+            units="metric",
+            temperature=23.5,
+            feels_like=23.2,
+            temp_high=31.0,
+            temp_low=17.5,
+            humidity_pct=38,
+            wind_speed=8.5,
+            wind_direction_deg=225,
+            wind_direction="SW",
+            uv_index=3.1,
+            uv_index_max=9.2,
+            precip_probability=0,
+            precip_mm=0.0,
+            wmo_code=0,
+            condition="Clear Sky",
+            icon="sun",
+            is_day=True,
+            sunrise_iso="2026-07-20T05:54",
+            sunset_iso="2026-07-20T20:01",
+            hourly=hourly,
+            daily=daily,
+            source="fixture",
+            fetched_at_iso="2026-07-20T08:00:00-07:00",
+            stale=False,
+        ),
+        schedule=ScheduleContext(
+            date_iso="2026-07-20",
+            events=[
+                ScheduleEvent(
+                    title="ISS High-Elevation Pass (Mag -3.6)",
+                    start_iso="2026-07-20T20:42:00-07:00",
+                    end_iso="2026-07-20T20:49:00-07:00",
+                    time_label="20:42",
+                    location="NW to SE Horizon",
+                    status="next",
+                    category="skywatch",
+                ),
+                ScheduleEvent(
+                    title="Saturn Ring Tilt Telescope Session",
+                    start_iso="2026-07-20T21:30:00-07:00",
+                    end_iso="2026-07-20T22:30:00-07:00",
+                    time_label="21:30",
+                    location="Mount Wilson Overlook",
+                    status="future",
+                    category="skywatch",
+                ),
+            ],
+            next_event_title="ISS High-Elevation Pass (Mag -3.6)",
+            next_event_in_minutes=762,
+            busy_hours_today=1.1,
+            free_blocks=["08:00-18:00"],
+            source="fixture",
+        ),
+        focus=FocusContext(
+            active=False,
+            session_name="Morning Reading",
+            objective="Curate weekly space & hardware broadsheet edition",
+            mode_label="Paperzine",
+            elapsed_minutes=10,
+            target_minutes=30,
+            sessions_completed=0,
+            daily_session_goal=3,
+            streak_days=9,
+            do_not_disturb=False,
+            tasks=[
+                FocusTask(text="Read Artemis optical relay feature", state="active", meta="6m"),
+                FocusTask(text="Bookmark Europa radar spectrum chart", state="todo", meta="4m"),
+                FocusTask(text="Log ISS pass azimuth for tonight", state="todo", meta="5m"),
+            ],
+            mantra="Read deeply, print sparingly, look up often.",
+            mantra_attribution="Orbital Gazette",
+        ),
+        headlines=[
+            HeadlineItem(
+                title="Artemis optical relay beams 200 Mbps test stream from lunar south pole",
+                source="Orbital Gazette",
+                summary=(
+                    "Laser communications demo cuts deep-space telemetry bottlenecks "
+                    "for upcoming crewed landings."
+                ),
+                url="https://example.org/orbital-gazette/artemis-optical-relay",
+                published_iso="2026-07-20T14:15:00+00:00",
+                category="Lunar",
+                reading_minutes=6,
+            ),
+            HeadlineItem(
+                title="Europa Clipper calibrates ice-penetrating radar over ocean-world analogs",
+                source="Planetary Dispatch",
+                summary=(
+                    "Dual-frequency echoes distinguish brine pockets from dense surface ice crusts."
+                ),
+                url="https://example.org/planetary-dispatch/europa-radar-calibration",
+                published_iso="2026-07-20T12:40:00+00:00",
+                category="Outer Solar",
+                reading_minutes=5,
+            ),
+            HeadlineItem(
+                title="JWST maps twilight cloud chemistry on temperate sub-Neptune exoplanet",
+                source="Deep Field Review",
+                summary="Infrared transmission spectra reveal methane and carbon dioxide balance.",
+                url="https://example.org/deep-field/jwst-sub-neptune-clouds",
+                published_iso="2026-07-20T11:05:00+00:00",
+                category="Astrophysics",
+                reading_minutes=7,
+            ),
+            HeadlineItem(
+                title="Open-source e-ink broadsheet typography revives calm print layouts",
+                source="Print & Pixel",
+                summary="Six-color Spectra panels let makers build zero-glare morning newspapers.",
+                url="https://example.org/print-pixel/eink-broadsheet-typography",
+                published_iso="2026-07-20T09:50:00+00:00",
+                category="Design",
+                reading_minutes=4,
+            ),
+            HeadlineItem(
+                title="Martian acoustic archive reveals seasonal shifts in thin-air sound speed",
+                source="Red Planet Notes",
+                summary="Four years of rover microphone logs map carbon-dioxide frost cycles.",
+                url="https://example.org/red-planet/martian-acoustic-archive",
+                published_iso="2026-07-20T08:20:00+00:00",
+                category="Mars",
+                reading_minutes=4,
+            ),
+            HeadlineItem(
+                title="Radiation-hardened RISC-V flight computers enter CubeSat constellations",
+                source="Silicon Orbit",
+                summary=(
+                    "Triple-modular redundancy cuts avionics power draw "
+                    "on small scientific missions."
+                ),
+                url="https://example.org/silicon-orbit/riscv-flight-computers",
+                published_iso="2026-07-20T07:00:00+00:00",
+                category="Avionics",
+                reading_minutes=5,
+            ),
+        ],
+        commute=CommuteContext(
+            origin="Old Pasadena",
+            destination="Mount Wilson Observatory",
+            primary_mode="drive",
+            total_duration_minutes=42,
+            normal_duration_minutes=42,
+            delay_minutes=0,
+            status="on_time",
+            recommended_departure="20:30",
+            estimated_arrival="21:12",
+            legs=[
+                CommuteLeg(
+                    mode="drive",
+                    line="Angeles Crest Hwy (CA-2)",
+                    from_stop="Pasadena",
+                    to_stop="Mount Wilson",
+                    departure_time="20:30",
+                    arrival_time="21:12",
+                    duration_minutes=42,
+                    status="on_time",
+                    note="Clear visibility above marine layer",
+                )
+            ],
+            gear_checklist=["Red headlamp", "Binoculars", "Warm fleece"],
+            source="fixture",
+        ),
+        system=_pi_system(
+            local_time_label="08:00",
+            local_date_label="Mon, Jul 20",
+            day_period="morning",
+            daylight_progress_pct=14.9,
+            daylight_remaining_minutes=721,
+            cpu_temp_c=49.0,
+        ),
+        notes=[
+            "ISS passes nearly overhead at 20:42 for 6 minutes — zero clouds forecast.",
+            "Waxing crescent moon sets early for crisp dark-sky viewing.",
+        ],
+        provider_warnings=[],
+        is_fixture=True,
+        fixture_name="paperzine_space",
+    )
+
+
+def _fixture_commute_rainy() -> ContextBundle:
+    hourly = _build_hourly_series(
+        "2026-10-14T07:00",
+        temps=[
+            10.8,
+            11.4,
+            11.9,
+            12.4,
+            13.0,
+            13.5,
+            13.3,
+            12.8,
+            12.2,
+            11.6,
+            11.1,
+            10.6,
+            10.1,
+            9.8,
+            9.4,
+            9.1,
+            8.9,
+            8.7,
+            8.5,
+            8.6,
+            8.9,
+            9.3,
+            9.8,
+            10.4,
+        ],
+        precip_probs=[
+            80,
+            85,
+            85,
+            80,
+            75,
+            70,
+            65,
+            60,
+            55,
+            50,
+            45,
+            40,
+            35,
+            35,
+            30,
+            30,
+            30,
+            35,
+            40,
+            45,
+            50,
+            55,
+            60,
+            65,
+        ],
+        day_icon="rain",
+        day_condition="Steady rain",
+        day_wmo=63,
+        night_icon="drizzle",
+        night_condition="Light drizzle",
+        night_wmo=51,
+        base_wind=26.0,
+        precip_mm_scale=1.8,
+        peak_uv=1.8,
+    )
+    daily = [
+        DailyForecast(
+            date_iso="2026-10-14",
+            day_label="Wed",
+            temp_max=13.5,
+            temp_min=8.5,
+            precip_probability=85,
+            precip_sum_mm=12.6,
+            uv_index_max=1.8,
+            wind_speed_max=34.0,
+            sunrise_iso="2026-10-14T07:23",
+            sunset_iso="2026-10-14T18:09",
+            wmo_code=63,
+            condition="Steady rain",
+            icon="rain",
+        ),
+        DailyForecast(
+            date_iso="2026-10-15",
+            day_label="Thu",
+            temp_max=14.2,
+            temp_min=9.0,
+            precip_probability=60,
+            precip_sum_mm=5.4,
+            uv_index_max=2.1,
+            wind_speed_max=26.0,
+            sunrise_iso="2026-10-15T07:25",
+            sunset_iso="2026-10-15T18:07",
+            wmo_code=61,
+            condition="Slight rain",
+            icon="rain",
+        ),
+        DailyForecast(
+            date_iso="2026-10-16",
+            day_label="Fri",
+            temp_max=15.0,
+            temp_min=8.2,
+            precip_probability=25,
+            precip_sum_mm=0.6,
+            uv_index_max=2.4,
+            wind_speed_max=19.0,
+            sunrise_iso="2026-10-16T07:26",
+            sunset_iso="2026-10-16T18:05",
+            wmo_code=2,
+            condition="Partly cloudy",
+            icon="partly_cloudy",
+        ),
+        DailyForecast(
+            date_iso="2026-10-17",
+            day_label="Sat",
+            temp_max=15.6,
+            temp_min=7.8,
+            precip_probability=15,
+            precip_sum_mm=0.0,
+            uv_index_max=2.6,
+            wind_speed_max=15.0,
+            sunrise_iso="2026-10-17T07:28",
+            sunset_iso="2026-10-17T18:03",
+            wmo_code=1,
+            condition="Mainly clear",
+            icon="sun",
+        ),
+        DailyForecast(
+            date_iso="2026-10-18",
+            day_label="Sun",
+            temp_max=14.0,
+            temp_min=8.4,
+            precip_probability=45,
+            precip_sum_mm=3.2,
+            uv_index_max=2.0,
+            wind_speed_max=22.0,
+            sunrise_iso="2026-10-18T07:30",
+            sunset_iso="2026-10-18T18:01",
+            wmo_code=53,
+            condition="Moderate drizzle",
+            icon="drizzle",
+        ),
+    ]
+    return ContextBundle(
+        timestamp_iso="2026-10-14T07:50:00+01:00",
+        timezone="Europe/London",
+        location="London, UK",
+        weather=WeatherContext(
+            location="London, UK",
+            latitude=51.5072,
+            longitude=-0.1276,
+            timezone="Europe/London",
+            units="metric",
+            temperature=11.4,
+            feels_like=9.2,
+            temp_high=13.5,
+            temp_low=8.5,
+            humidity_pct=88,
+            wind_speed=26.0,
+            wind_direction_deg=240,
+            wind_direction="SW",
+            wind_gusts=34.0,
+            uv_index=1.2,
+            uv_index_max=1.8,
+            precip_probability=85,
+            precip_mm=6.2,
+            wmo_code=63,
+            condition="Steady Rain",
+            icon="rain",
+            is_day=True,
+            sunrise_iso="2026-10-14T07:23",
+            sunset_iso="2026-10-14T18:09",
+            alert="Steady morning rain — umbrella & waterproof footwear advised",
+            hourly=hourly,
+            daily=daily,
+            source="fixture",
+            fetched_at_iso="2026-10-14T07:50:00+01:00",
+            stale=False,
+        ),
+        schedule=ScheduleContext(
+            date_iso="2026-10-14",
+            events=[
+                ScheduleEvent(
+                    title="Product Sync",
+                    start_iso="2026-10-14T09:00:00+01:00",
+                    end_iso="2026-10-14T09:45:00+01:00",
+                    time_label="09:00",
+                    location="King's Cross Hub",
+                    status="next",
+                    category="meeting",
+                ),
+                ScheduleEvent(
+                    title="Hardware Vendor Call",
+                    start_iso="2026-10-14T11:00:00+01:00",
+                    end_iso="2026-10-14T11:45:00+01:00",
+                    time_label="11:00",
+                    location="Booth 2",
+                    status="future",
+                    category="meeting",
+                ),
+                ScheduleEvent(
+                    title="Design Systems Workshop",
+                    start_iso="2026-10-14T14:00:00+01:00",
+                    end_iso="2026-10-14T15:30:00+01:00",
+                    time_label="14:00",
+                    location="Floor 5",
+                    status="future",
+                    category="workshop",
+                ),
+                ScheduleEvent(
+                    title="Evening Return Commute",
+                    start_iso="2026-10-14T17:45:00+01:00",
+                    end_iso="2026-10-14T18:25:00+01:00",
+                    time_label="17:45",
+                    location="King's Cross -> Clapham",
+                    status="future",
+                    category="commute",
+                ),
+            ],
+            next_event_title="Product Sync",
+            next_event_in_minutes=70,
+            busy_hours_today=3.7,
+            free_blocks=["09:45-11:00", "11:45-14:00", "15:30-17:45"],
+            source="fixture",
+        ),
+        focus=FocusContext(
+            active=False,
+            session_name="Commute Prep",
+            objective="Arrive dry and 15 minutes early for 09:00 Product Sync",
+            mode_label="Transit",
+            elapsed_minutes=5,
+            target_minutes=15,
+            sessions_completed=0,
+            daily_session_goal=4,
+            streak_days=3,
+            do_not_disturb=False,
+            tasks=[
+                FocusTask(text="Grab compact umbrella & rain shell", state="active", meta="Now"),
+                FocusTask(text="Top up Oyster / contactless card", state="done", meta="Ready"),
+                FocusTask(text="Leave by 08:02 for Platform 9 train", state="warn", meta="12m"),
+            ],
+            mantra="Buffer ten minutes on rainy mornings.",
+        ),
+        headlines=[
+            HeadlineItem(
+                title="Northern Line reports minor southbound and northbound signal delays",
+                source="London Transit Live",
+                summary="Allow an extra 6-10 minutes through Waterloo and Euston corridors.",
+                url="https://example.org/london-transit/northern-line-signal-update",
+                published_iso="2026-10-14T06:35:00+00:00",
+                category="Transit",
+                reading_minutes=2,
+            ),
+            HeadlineItem(
+                title="Wet autumn front sweeps Greater London before tapering by late afternoon",
+                source="Thames Met Watch",
+                summary=(
+                    "Heaviest rain clears east after 14:00 leaving lighter drizzle for evening."
+                ),
+                url="https://example.org/thames-met/autumn-rain-front",
+                published_iso="2026-10-14T06:00:00+00:00",
+                category="Weather",
+                reading_minutes=2,
+            ),
+            HeadlineItem(
+                title="Cycleway spray prompts commuters to favor covered rail routes",
+                source="City Mobility Brief",
+                summary=(
+                    "Waterloo interchange sees 12% higher morning rail ridership in wet weather."
+                ),
+                url="https://example.org/city-mobility/wet-weather-ridership",
+                published_iso="2026-10-14T05:45:00+00:00",
+                category="Mobility",
+                reading_minutes=3,
+            ),
+        ],
+        commute=CommuteContext(
+            origin="Clapham Junction",
+            destination="King's Cross St Pancras",
+            primary_mode="transit",
+            total_duration_minutes=44,
+            normal_duration_minutes=34,
+            delay_minutes=10,
+            status="minor_delay",
+            recommended_departure="08:02",
+            estimated_arrival="08:46",
+            legs=[
+                CommuteLeg(
+                    mode="walk",
+                    line="Walk to Station",
+                    from_stop="Lavender Hill",
+                    to_stop="Clapham Junction",
+                    departure_time="08:02",
+                    arrival_time="08:09",
+                    duration_minutes=7,
+                    status="on_time",
+                    note="Steady rain — umbrella needed",
+                ),
+                CommuteLeg(
+                    mode="train",
+                    line="South Western Railway",
+                    from_stop="Clapham Junction",
+                    to_stop="London Waterloo",
+                    departure_time="08:11",
+                    arrival_time="08:21",
+                    duration_minutes=10,
+                    delay_minutes=2,
+                    status="on_time",
+                    note="Platform 9",
+                ),
+                CommuteLeg(
+                    mode="subway",
+                    line="Northern Line (Charing Cross)",
+                    from_stop="Waterloo",
+                    to_stop="King's Cross St Pancras",
+                    departure_time="08:24",
+                    arrival_time="08:40",
+                    duration_minutes=16,
+                    delay_minutes=6,
+                    status="delayed",
+                    note="Minor signal delays (+6m)",
+                ),
+                CommuteLeg(
+                    mode="walk",
+                    line="Covered Concourse Walk",
+                    from_stop="St Pancras Exit",
+                    to_stop="King's Cross Hub",
+                    departure_time="08:40",
+                    arrival_time="08:46",
+                    duration_minutes=6,
+                    status="on_time",
+                    note="Sheltered arcade route",
+                ),
+            ],
+            advisory="Minor signal delays (+6m) on Northern Line; heavy spray on cycleways.",
+            gear_checklist=[
+                "Compact umbrella",
+                "Waterproof jacket",
+                "Contactless / Oyster card",
+                "Waterproof laptop sleeve",
+            ],
+            source="fixture",
+        ),
+        system=_pi_system(
+            local_time_label="07:50",
+            local_date_label="Wed, Oct 14",
+            day_period="morning",
+            daylight_progress_pct=4.2,
+            daylight_remaining_minutes=619,
+            cpu_temp_c=45.4,
+        ),
+        notes=[
+            "Rain eases to light drizzle before the 17:45 return commute.",
+            "Take covered arcade exit at St Pancras to stay dry.",
+        ],
+        provider_warnings=[],
+        is_fixture=True,
+        fixture_name="commute_rainy",
+    )
+
+
+_FIXTURE_BUILDERS: dict[str, Callable[[], ContextBundle]] = {
+    "weather_sunny": _fixture_weather_sunny,
+    "weather_storm": _fixture_weather_storm,
+    "morning_busy": _fixture_morning_busy,
+    "focus_deep_work": _fixture_focus_deep_work,
+    "paperzine_space": _fixture_paperzine_space,
+    "commute_rainy": _fixture_commute_rainy,
+}
+
+
+def list_fixtures() -> list[str]:
+    """Return a fresh list of all 6 built-in deterministic fixture names."""
+    return list(FIXTURE_NAMES)
+
+
+def default_fixture_for_mode(mode: Mode | str) -> str:
+    """Return the canonical golden fixture name for the given ``Mode``."""
+    resolved = Mode.from_str(mode) if isinstance(mode, str) else mode
+    return DEFAULT_FIXTURE_BY_MODE[resolved]
+
+
+def get_fixture(name: str) -> ContextBundle:
+    """Return a freshly constructed deep-isolated ``ContextBundle`` for ``name``.
+
+    Raises ``ValueError`` when ``name`` is not a recognized fixture.
+    """
+    if not isinstance(name, str) or name not in _FIXTURE_BUILDERS:
+        valid = ", ".join(FIXTURE_NAMES)
+        raise ValueError(f"Unknown fixture {name!r}. Valid fixtures: {valid}")
+    return _FIXTURE_BUILDERS[name]()
+
+
+def _clean_warnings(raw_warnings: list[str]) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for msg in raw_warnings:
+        redacted = open_meteo_mod._redact_urls_in_text(str(msg))
+        text = local_context_mod.sanitize_text(redacted, max_len=220, single_line=True)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        cleaned.append(text)
+        if len(cleaned) >= 50:
+            break
+    return cleaned
+
+
+def _overlay_local_file(bundle: ContextBundle, file_path: Path) -> ContextBundle:
+    try:
+        ref_now = datetime.fromisoformat(bundle.timestamp_iso)
+    except ValueError:
+        ref_now = datetime.now().astimezone()
+
+    try:
+        payload = local_context_mod.load_local_context_file(
+            file_path,
+            now=ref_now,
+            local_tz=ref_now.tzinfo,
+        )
+    except Exception as exc:
+        merged_warnings = _clean_warnings([*bundle.provider_warnings, f"local_context: {exc}"])
+        return bundle.model_copy(update={"provider_warnings": merged_warnings})
+
+    updates: dict[str, object] = {}
+    if payload.schedule is not None:
+        updates["schedule"] = payload.schedule
+    if payload.focus is not None:
+        updates["focus"] = payload.focus
+    if payload.commute is not None:
+        updates["commute"] = payload.commute
+    if payload.notes:
+        updates["notes"] = payload.notes[:20]
+    if payload.location_override is not None:
+        updates["location"] = payload.location_override
+    if payload.warnings:
+        updates["provider_warnings"] = _clean_warnings(
+            [*bundle.provider_warnings, *payload.warnings]
+        )
+
+    if not updates:
+        return bundle
+    return bundle.model_copy(update=updates)
+
+
+def gather_context(
+    mode: Mode | str,
+    config: GenUIConfig,
+    fixture: str | None = None,
+    context_file: Path | None = None,
+    offline: bool = False,
+    bypass_cache: bool = False,
+) -> ContextBundle:
+    """Gather a fault-isolated ``ContextBundle`` for the requested mode and runtime flags."""
+    resolved_mode = Mode.from_str(mode) if isinstance(mode, str) else mode
+
+    if fixture is not None:
+        bundle = get_fixture(fixture)
+        if context_file is not None:
+            bundle = _overlay_local_file(bundle, context_file)
+        return bundle
+
+    if offline:
+        bundle = get_fixture(DEFAULT_FIXTURE_BY_MODE[resolved_mode])
+        effective_file = context_file if context_file is not None else config.context_file
+        if effective_file is not None:
+            bundle = _overlay_local_file(bundle, effective_file)
+        return bundle
+
+    now = datetime.now().astimezone()
+    tz_name = getattr(now.tzinfo, "key", None) or now.tzname() or "UTC"
+    warnings: list[str] = []
+
+    effective_file = context_file if context_file is not None else config.context_file
+    local_payload = local_context_mod.LocalFilePayload()
+    if effective_file is not None:
+        try:
+            local_payload = local_context_mod.load_local_context_file(
+                effective_file,
+                now=now,
+                local_tz=now.tzinfo,
+            )
+            warnings.extend(local_payload.warnings)
+        except Exception as exc:
+            warnings.append(f"local_context: {exc}")
+
+    weather: WeatherContext | None = None
+    if resolved_mode in _WEATHER_MODES:
+        query_location = local_payload.location_override or config.location
+        try:
+            weather, weather_warnings = open_meteo_mod.fetch_weather(
+                location=query_location,
+                units=config.units,
+                cache_dir=config.cache_dir,
+                cache_ttl_seconds=config.cache_ttl_seconds,
+                offline=False,
+                bypass_cache=bypass_cache,
+            )
+            warnings.extend(weather_warnings)
+        except Exception as exc:
+            weather = None
+            warnings.append(f"weather: {exc}")
+
+    headlines: list[HeadlineItem] = []
+    if config.feeds and resolved_mode in _FEED_MODES:
+        try:
+            headlines, feed_warnings = feeds_mod.fetch_feeds(
+                config.feeds,
+                cache_dir=config.cache_dir,
+                cache_ttl_seconds=config.cache_ttl_seconds,
+                offline=False,
+                bypass_cache=bypass_cache,
+            )
+            warnings.extend(feed_warnings)
+        except Exception as exc:
+            headlines = []
+            warnings.append(f"feeds: {exc}")
+
+    focus: FocusContext | None = None
+    if local_payload.focus is not None or resolved_mode in _FOCUS_MODES:
+        focus = local_context_mod.build_focus_context(local_payload.focus)
+
+    system: SystemContext | None = None
+    try:
+        system = local_context_mod.read_system_telemetry(
+            now=now,
+            sunrise_iso=weather.sunrise_iso if weather is not None else None,
+            sunset_iso=weather.sunset_iso if weather is not None else None,
+        )
+    except Exception as exc:
+        system = None
+        warnings.append(f"system: {exc}")
+
+    resolved_location_raw = (
+        local_payload.location_override
+        or (weather.location if weather is not None else None)
+        or config.location
+    )
+    resolved_location = (
+        local_context_mod.sanitize_text(resolved_location_raw, max_len=120, single_line=True)
+        or "Unknown"
+    )
+    resolved_tz = (
+        local_context_mod.sanitize_text(str(tz_name), max_len=64, single_line=True) or "UTC"
+    )
+
+    return ContextBundle(
+        timestamp_iso=now.isoformat(timespec="seconds"),
+        timezone=resolved_tz,
+        location=resolved_location,
+        weather=weather,
+        schedule=local_payload.schedule,
+        focus=focus,
+        headlines=headlines[:50],
+        commute=local_payload.commute,
+        system=system,
+        notes=local_payload.notes[:20],
+        provider_warnings=_clean_warnings(warnings),
+        is_fixture=False,
+        fixture_name=None,
+    )
+
+
+__all__ = [
+    "DEFAULT_FIXTURE_BY_MODE",
+    "FIXTURE_NAMES",
+    "default_fixture_for_mode",
+    "gather_context",
+    "get_fixture",
+    "list_fixtures",
+]
