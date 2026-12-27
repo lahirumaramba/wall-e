@@ -18,7 +18,7 @@ load_dotenv()
 
 # Configuration
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-MODEL_ID = os.getenv("MODEL_ID", "gemini-3.1-flash-image-preview")
+MODEL_ID = os.getenv("MODEL_ID", "gemini-3.1-flash-image")
 DEVICE_INDEX = os.getenv("DEVICE_INDEX")  # Optional: Index from `uv run python -m sounddevice`
 FS = 44100  # Sample rate
 RECORD_SECONDS = 5

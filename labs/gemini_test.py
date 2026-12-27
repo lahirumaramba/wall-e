@@ -20,7 +20,7 @@ BUTTON_PIN = 5 # Button A on Inky Impression
 # --- Gemini Configuration ---
 API_KEY = "YOUR_GEMINI_API_KEY"
 client = genai.Client(api_key=API_KEY)
-MODEL_ID = "gemini-2.0-flash" 
+MODEL_ID = os.getenv("MODEL_ID", "gemini-3.1-flash-image")
 
 # --- Inky Setup ---
 display = auto()

@@ -36,7 +36,7 @@ MIC_HW = os.getenv("MIC_HW", "plughw:CARD=Device,DEV=0")  # USB PnP Sound Device
 SPEAKER_HW = os.getenv("SPEAKER_HW", "plughw:CARD=sndrpigooglevoi,DEV=0")
 RECORD_SECONDS = 5
 AUDIO_FILENAME = "brain_input.wav"
-MODEL_ID = os.getenv("MODEL_ID", "gemini-3.1-flash-image-preview")
+MODEL_ID = os.getenv("MODEL_ID", "gemini-3.1-flash-image")
 IMAGES_DIR = "images"
 SOUNDS_DIR = "sounds"
 
@@ -58,7 +58,7 @@ def play_sound(sound_name, loop=False, background=False):
     
     # If looping, we use a shell loop to restart aplay continuously
     if loop:
-        cmd = ["sh", "-c", f"while true; do aplay -D {SPEAKER_HW} {filename}; done"]
+        cmd = ["sh", "-c", 'while aplay -D "$1" "$2"; do :; done', "_", SPEAKER_HW, filename]
 
     try:
         if loop or background:
@@ -252,9 +252,12 @@ def main():
             
             while True:
                 # read_edge_events() blocks until an event occurs
-                for event in request.read_edge_events():
-                    if event.line_offset == SW_A_OFFSET:
-                        trigger_brain()
+                events = request.read_edge_events()
+                if any(event.line_offset == SW_A_OFFSET for event in events):
+                    trigger_brain()
+                    # Discard any bounced or queued button presses from while Wall-E was busy
+                    while request.wait_edge_events(timeout=0):
+                        request.read_edge_events()
         except Exception as e:
             print(f"[!] GPIO/Button error: {e}")
             print("[*] Falling back to direct execution...")

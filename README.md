@@ -13,7 +13,7 @@ Full build video on [YouTube](https://youtu.be/_-2Q8pRQm-8)
 ## ✨ Features
 
 - **Voice-to-Art**: Record audio prompts that Gemini transcribes and uses to generate unique images.
-- **Multimodal AI**: Powered by `gemini-3.1-flash-image-preview` for advanced multimodal generation.
+- **Multimodal AI**: Powered by `gemini-3.1-flash-image` for advanced multimodal generation.
 - **E-ink Integration**: Automatically resizes and optimizes images for the **Pimoroni Inky Impression 7.3" Spectra**.
 - **Audio Feedback**: Features a custom soundboard for system status (activation, processing, success, and errors).
 - **Event-Driven**: Triggered by physical hardware buttons.
