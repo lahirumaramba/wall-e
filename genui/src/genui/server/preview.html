@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wall-E GenUI preview</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 1.5rem; display: grid; gap: 1.25rem; max-width: 1180px; margin-inline: auto; }
+  header h1 { margin: 0; font-size: 1.4rem; }
+  header p { margin: .25rem 0 0; opacity: .75; }
+  .stage { display: grid; grid-template-columns: minmax(0, 820px) minmax(240px, 1fr); gap: 1.25rem; align-items: start; }
+  @media (width < 900px) { .stage { grid-template-columns: 1fr; } }
+  figure { margin: 0; }
+  figure img { width: 100%; height: auto; display: block; border: 10px solid #222; border-radius: 6px; background: #f2f1ea; image-rendering: pixelated; }
+  figcaption { font-size: .85rem; opacity: .75; margin-top: .4rem; }
+  fieldset { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; padding: .75rem 1rem 1rem; margin: 0; }
+  legend { font-weight: 600; padding-inline: .25rem; }
+  .field { display: flex; flex-direction: column; gap: .25rem; margin-block-end: .75rem; }
+  .buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: .5rem; }
+  button { font: inherit; padding: .55rem .8rem; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); cursor: pointer; }
+  button[type=submit] { font-weight: 600; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 3px solid #2f4a7d; outline-offset: 2px; }
+  textarea { font: inherit; min-height: 3.5rem; }
+  .views label { margin-inline-end: 1rem; }
+  #status { min-height: 1.2em; font-size: .9rem; }
+  details { border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding-block: .5rem; }
+  summary { cursor: pointer; font-weight: 600; }
+  pre { max-height: 360px; overflow: auto; font-size: .78rem; background: color-mix(in srgb, currentColor 5%, transparent); padding: .75rem; border-radius: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Wall-E GenUI · Spectra 6 preview</h1>
+  <p id="meta">Loading…</p>
+</header>
+
+<div class="stage">
+  <figure>
+    <img id="frame" src="/api/frame/preview" alt="Rendered e-ink screen preview" width="800" height="480">
+    <figcaption>
+      <span class="views" role="radiogroup" aria-label="Frame view">
+        <label><input type="radio" name="view" value="preview" checked> Preview</label>
+        <label><input type="radio" name="view" value="hw"> Hardware</label>
+        <label><input type="radio" name="view" value="debug"> Debug</label>
+      </span>
+    </figcaption>
+  </figure>
+
+  <div>
+    <fieldset>
+      <legend>Inky buttons</legend>
+      <div class="buttons">
+        <button type="button" data-btn="a">A · Next mode</button>
+        <button type="button" data-btn="b">B · Refresh</button>
+        <button type="button" data-btn="c">C · Style</button>
+        <button type="button" data-btn="d">D · Voice</button>
+      </div>
+    </fieldset>
+
+    <form id="settings" aria-labelledby="settings-title">
+      <fieldset>
+        <legend id="settings-title">Screen settings</legend>
+        <div class="field">
+          <label for="mode">Mode</label>
+          <select id="mode" name="mode"></select>
+        </div>
+        <div class="field">
+          <label for="fixture">Fixture</label>
+          <select id="fixture" name="fixture"><option value="">Live context</option></select>
+        </div>
+        <div class="field">
+          <label><input type="checkbox" id="offline" name="offline"> Offline (deterministic)</label>
+        </div>
+        <button type="submit">Render</button>
+      </fieldset>
+    </form>
+
+    <form id="prompt-form" aria-labelledby="prompt-title">
+      <fieldset>
+        <legend id="prompt-title">Ask Wall-E</legend>
+        <div class="field">
+          <label for="prompt">Prompt</label>
+          <textarea id="prompt" name="prompt" maxlength="500" placeholder="Describe the screen you want, e.g. a packing list for a rainy hike"></textarea>
+        </div>
+        <button type="submit">Ask</button>
+      </fieldset>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+  </div>
+</div>
+
+<details open>
+  <summary>Document (SurfaceDocument JSON)</summary>
+  <pre id="doc"></pre>
+</details>
+<details>
+  <summary>Layout trace</summary>
+  <pre id="trace"></pre>
+</details>
+
+<script type="module">
+const $ = (s) => document.querySelector(s);
+let view = "preview";
+let stamp = Date.now();
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function showFrame() { $("#frame").src = `/api/frame/${view}?t=${stamp}`; }
+
+function fillSelect(sel, values, current) {
+  const keep = sel.id === "fixture" ? [sel.options[0]] : [];
+  sel.replaceChildren(...keep, ...values.map((v) => new Option(v.replaceAll("_", " "), v)));
+  sel.value = current ?? "";
+}
+
+async function refresh() {
+  const [state, doc, trace] = await Promise.all([api("/api/state"), api("/api/document"), api("/api/trace")]);
+  fillSelect($("#mode"), state.modes, state.requested_mode);
+  fillSelect($("#fixture"), state.fixtures, state.fixture);
+  $("#offline").checked = !!state.offline;
+  $("#meta").textContent = `${state.title} — ${state.mode} · ${state.source} · ${state.style} · ${state.profile}`;
+  $("#doc").textContent = JSON.stringify(doc, null, 2);
+  $("#trace").textContent = JSON.stringify(trace, null, 2);
+  stamp = Date.now();
+  showFrame();
+}
+
+async function run(label, fn) {
+  $("#status").textContent = `${label}…`;
+  try { const r = await fn(); await refresh(); $("#status").textContent = r?.error ? r.error : r?.warnings?.length ? r.warnings.join(" · ") : `${label} done`; }
+  catch (e) { $("#status").textContent = `${label} failed: ${e.message}`; await refresh().catch(() => {}); }
+}
+
+document.querySelectorAll("input[name=view]").forEach((r) =>
+  r.addEventListener("change", () => { view = r.value; showFrame(); }));
+document.querySelectorAll("[data-btn]").forEach((b) =>
+  b.addEventListener("click", () => run(`Button ${b.dataset.btn.toUpperCase()}`, () => api(`/api/button/${b.dataset.btn}`, {}))));
+$("#settings").addEventListener("submit", (e) => {
+  e.preventDefault();
+  run("Render", () => api("/api/render", { mode: $("#mode").value, fixture: $("#fixture").value || null, offline: $("#offline").checked }));
+});
+$("#prompt-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  run("Prompt", () => api("/api/render", { mode: "prompt", prompt: $("#prompt").value, fixture: $("#fixture").value || null, offline: $("#offline").checked }));
+});
+refresh().catch((e) => { $("#status").textContent = e.message; });
+</script>
+</body>
+</html>
