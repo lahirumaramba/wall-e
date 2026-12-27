@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -221,14 +221,14 @@ wheels = [
 
 [[package]]
 name = "gpiodevice"
-version = "0.0.5"
+version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gpiod" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bf/4f/c1b1266953cfcd0708e2a4376696e42b69bc5fe3559a66e2eb71501ac072/gpiodevice-0.0.5.tar.gz", hash = "sha256:cca01ff4319e0ba906ff46dcb8113d8d532b3f5ee03d683d8a11037c8e89140c", size = 10602, upload-time = "2024-04-29T09:33:28.181Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/5a/919e85d28bd761a53bfaec4e54eac217b216895473993fd0ee249a1f1ccc/gpiodevice-0.1.0.tar.gz", hash = "sha256:823185e2230aba7a015f00b9f8045840f8f9253d2d58c76950065f446eb417b2", size = 19303, upload-time = "2026-08-25T14:24:30.374Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/55/2ecb558c8f5a4700b2e7cc5a8d6077347543cd2c3e0c7de72b8a35d4afa4/gpiodevice-0.0.5-py3-none-any.whl", hash = "sha256:b808250cd1d89379b69f98cc6442b6b098aa32604c3ed7fb194a39607ee35253", size = 9227, upload-time = "2024-04-29T09:33:26.52Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/b0/18437d9b784086b70ff9503c18e8b51d6905d382f3c695f9b3c70f85e91d/gpiodevice-0.1.0-py3-none-any.whl", hash = "sha256:4d1716ebed3068dd233e9851612773cbdf7a194289b8ea0aaf712f2fe90b1adb", size = 12705, upload-time = "2026-08-25T14:24:29.26Z" },
 ]
 
 [[package]]
@@ -279,7 +279,7 @@ wheels = [
 
 [[package]]
 name = "inky"
-version = "2.3.0"
+version = "2.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gpiodevice" },
@@ -288,9 +288,9 @@ dependencies = [
     { name = "smbus2" },
     { name = "spidev" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/4d/6679e3a0e9c4a8a100f40444c2eebf23fddb9015f71faf3f22543d97400d/inky-2.3.0.tar.gz", hash = "sha256:fe417eab9d9147dd5c9ec0f7e75358b3ce096ea0349a3de81562aafc0d8f2b0c", size = 16158471, upload-time = "2026-01-29T12:47:35.47Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/f3/b3e6ef700b2247c70db0f35bba3c80ab3e76940a4d390727c84d07dcb6b9/inky-2.8.0.tar.gz", hash = "sha256:dc80a72ae0396d8c64c9a68000a43cd828382674b794cd52e4929c094b3f9020", size = 16173386, upload-time = "2026-12-14T10:16:56.687Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/a4/5234a829c0fa715431d38e443510c1de0f478076cc0a72369f9561db5ff0/inky-2.3.0-py3-none-any.whl", hash = "sha256:08dfae735a3329889472ce0b18e17359f1f050a64566fa8c62974ce025c13173", size = 63791, upload-time = "2026-01-29T12:47:32.602Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/c8/954dd543fddc2af98acd62a9ba7d846a0761c7a8c0aea6b732949b2d7ce1/inky-2.8.0-py3-none-any.whl", hash = "sha256:d4711510325b60761175be2b7d8a95b5912150d9a29514d0fc95c941a203ec83", size = 65975, upload-time = "2026-12-14T10:16:54.355Z" },
 ]
 
 [[package]]
@@ -588,13 +588,17 @@ dependencies = [
 
 [package.optional-dependencies]
 pi = [
+    { name = "gpiod" },
+    { name = "gpiodevice" },
     { name = "inky" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "google-genai", specifier = ">=1.68.0" },
-    { name = "inky", marker = "extra == 'pi'", specifier = ">=1.5.0" },
+    { name = "gpiod", marker = "extra == 'pi'", specifier = ">=2.3.0" },
+    { name = "gpiodevice", marker = "extra == 'pi'", specifier = ">=0.0.1" },
+    { name = "inky", marker = "extra == 'pi'", specifier = ">=2.8.0" },
     { name = "numpy", specifier = ">=2.4.3" },
     { name = "pillow", specifier = ">=12.1.1" },
     { name = "python-dotenv", specifier = ">=1.2.2" },

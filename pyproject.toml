@@ -15,7 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 pi = [
-    "inky>=1.5.0",
+    "inky>=2.8.0",
     "gpiod>=2.3.0",
     "gpiodevice>=0.0.1",
 ]
