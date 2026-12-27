@@ -17,7 +17,7 @@ ai = [
     "google-genai>=1.68.0",
 ]
 pi = [
-    "inky>=2.3.0",
+    "inky>=2.8.0",
     "gpiod>=2.4.0",
     "gpiodevice>=0.0.5",
 ]

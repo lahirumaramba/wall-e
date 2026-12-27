@@ -201,10 +201,24 @@ def _read_json(path: Path) -> str:
 def cmd_render(args: argparse.Namespace) -> int:
     from genui import runtime
     from genui.agent.synthesizer import AudioInputError
-    from genui.hardware.inky_driver import InkyUnavailableError
+    from genui.hardware.inky_driver import InkyHardwareBackend, InkyUnavailableError
 
     config = load_config(args)
-    profile = config.resolve_display_profile()
+    will_push = args.push_inky and not args.dry_run
+    inky = (
+        InkyHardwareBackend(
+            config.min_refresh_seconds,
+            require_inky=args.require_inky,
+            partial_refresh=config.partial_refresh,
+            full_refresh_every=config.full_refresh_every,
+        )
+        if will_push
+        else None
+    )
+    hw_res = (
+        inky.detect_resolution() if inky is not None and config.display_profile == "auto" else None
+    )
+    profile = config.resolve_display_profile(hw_resolution=hw_res)
     try:
         outcome = runtime.generate(
             config,
@@ -226,9 +240,12 @@ def cmd_render(args: argparse.Namespace) -> int:
         runtime.publish(
             outcome,
             out_dir=config.out_dir,
-            push_inky=args.push_inky and not args.dry_run,
+            push_inky=will_push,
             require_inky=args.require_inky,
             min_refresh_seconds=config.min_refresh_seconds,
+            partial_refresh=config.partial_refresh,
+            full_refresh_every=config.full_refresh_every,
+            inky=inky,
         )
     except InkyUnavailableError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -247,6 +264,7 @@ def cmd_render(args: argparse.Namespace) -> int:
 
 def cmd_compile(args: argparse.Namespace) -> int:
     from genui import runtime
+    from genui.hardware.inky_driver import InkyHardwareBackend
     from genui.schema.validator import validate_document
 
     config = load_config(args)
@@ -255,7 +273,19 @@ def cmd_compile(args: argparse.Namespace) -> int:
         for e in report.errors:
             print(f"error: {e.path}: {e.message}", file=sys.stderr)
         return 1
-    profile = config.resolve_display_profile()
+    inky = (
+        InkyHardwareBackend(
+            config.min_refresh_seconds,
+            partial_refresh=config.partial_refresh,
+            full_refresh_every=config.full_refresh_every,
+        )
+        if args.push_inky
+        else None
+    )
+    hw_res = (
+        inky.detect_resolution() if inky is not None and config.display_profile == "auto" else None
+    )
+    profile = config.resolve_display_profile(hw_resolution=hw_res)
     frame = runtime.paint(
         report.document, profile, rotation=config.rotation, debug_boxes=args.debug_boxes
     )
@@ -265,6 +295,9 @@ def cmd_compile(args: argparse.Namespace) -> int:
         out_dir=config.out_dir,
         push_inky=args.push_inky,
         min_refresh_seconds=config.min_refresh_seconds,
+        partial_refresh=config.partial_refresh,
+        full_refresh_every=config.full_refresh_every,
+        inky=inky,
     )
     summary = outcome.summary(config.out_dir)
     if args.json:

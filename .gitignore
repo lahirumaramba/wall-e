@@ -17,3 +17,5 @@ wheels/
 
 # Project data
 images/
+genui_out/
+.cache/

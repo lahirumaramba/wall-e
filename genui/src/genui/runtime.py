@@ -85,13 +85,21 @@ def publish(
     push_inky: bool = False,
     require_inky: bool = False,
     min_refresh_seconds: int = 60,
+    partial_refresh: bool = True,
+    full_refresh_every: int = 10,
+    force_full: bool = False,
     inky: InkyHardwareBackend | None = None,
 ) -> RenderOutcome:
     if out_dir is not None:
         outcome.pushes.append(FileSimulatorBackend(out_dir).push(outcome.frame, outcome.document))
     if push_inky:
-        backend = inky or InkyHardwareBackend(min_refresh_seconds, require_inky=require_inky)
-        outcome.pushes.append(backend.push(outcome.frame, outcome.document))
+        backend = inky or InkyHardwareBackend(
+            min_refresh_seconds,
+            require_inky=require_inky,
+            partial_refresh=partial_refresh,
+            full_refresh_every=full_refresh_every,
+        )
+        outcome.pushes.append(backend.push(outcome.frame, outcome.document, force_full=force_full))
     return outcome
 
 

@@ -40,7 +40,7 @@ from sample_docs import (
 
 pytestmark = pytest.mark.tier4
 
-_ROOT_GITIGNORE_SHA256 = "3737bfc3f385edd4d9486eedf70978ead4550723c8404bc1d37db906dbdd631b"
+_ROOT_GITIGNORE_SHA256 = "77298b0849ac11b85e79a29dc74f896200165b6deba67b9f0ed241fc896891ae"
 
 
 # ---------------------------------------------------------------------------

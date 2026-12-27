@@ -192,8 +192,8 @@ IMMUTABLE_PROJECT1_FILES: tuple[str, ...] = (
 )
 
 IMMUTABLE_PROJECT1_SHA256: dict[str, str] = {
-    "pyproject.toml": "a8ee2ccbd23e0c5c632256affbaa81ea8657028206af0228b793a941305a861f",
-    "uv.lock": "7d8aaaf331634ea12b63def91f2c88dcf987ab14f36cfde208331ef0722cfeeb",
+    "pyproject.toml": "f2b0015371b58d24b67c602b68298ab8ba5563492117def98b7f87833099204c",
+    "uv.lock": "3487c2223aff12f047bdbc44062de19229bc9cfab71e5926e90055c7811a598a",
     ".python-version": "a876e0b10411037a012498b9fe18d9bc1df32ed8b722a13564dc944ddcfd9135",
     "wall_e.service": "036fb364d71cbbe12ce5d60b1782c65e1a71612f7b62f6d8665c10d13d087e98",
     "sounds/activate.wav": "2dda4ea0883b6f746a913a6dcbea9cf776a2f789044ebd8f3aae40d172c96723",

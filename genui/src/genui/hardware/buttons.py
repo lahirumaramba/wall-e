@@ -47,18 +47,24 @@ class ButtonController:
             return False
 
         def _loop() -> None:
-            while not self._stop.is_set():
-                if not request.wait_edge_events(timedelta(milliseconds=250)):
-                    continue
-                events = request.read_edge_events()
-                labels = [offsets[e.line_offset] for e in events if e.line_offset in offsets]
-                if labels:
-                    try:
-                        self.handler(labels[0])
-                    finally:
-                        while request.wait_edge_events(timedelta(0)):
-                            request.read_edge_events()
-            request.release()
+            try:
+                while not self._stop.is_set():
+                    if not request.wait_edge_events(timedelta(milliseconds=250)):
+                        continue
+                    events = request.read_edge_events()
+                    labels = [offsets[e.line_offset] for e in events if e.line_offset in offsets]
+                    if labels:
+                        try:
+                            self.handler(labels[0])
+                        except Exception as exc:
+                            import sys
+
+                            print(f"[genui-buttons] handler error: {exc}", file=sys.stderr)
+                        finally:
+                            while request.wait_edge_events(timedelta(0)):
+                                request.read_edge_events()
+            finally:
+                request.release()
 
         self._thread = threading.Thread(target=_loop, name="genui-buttons", daemon=True)
         self._thread.start()

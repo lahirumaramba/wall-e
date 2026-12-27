@@ -236,6 +236,15 @@ def load_dotenv_file(path: Path | str) -> dict[str, str]:
     return values
 
 
+def load_default_dotenv() -> dict[str, str]:
+    """Load ``.env`` from CWD and overlay ``genui/.env`` when invoked from the repo root."""
+    merged = load_dotenv_file(Path(".env"))
+    nested = Path("genui") / ".env"
+    if nested.is_file():
+        merged.update(load_dotenv_file(nested))
+    return merged
+
+
 def _parse_int(var_name: str, raw: str) -> int:
     text = raw.strip()
     try:
@@ -283,6 +292,7 @@ class GenUIConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
     model_id: str = Field(default="gemini-helium", min_length=1)
+    thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
     location: str = Field(default="San Francisco", min_length=1)
     units: Literal["metric", "imperial"] = "metric"
     display_profile: str = Field(default=DEFAULT_DISPLAY_PROFILE)
@@ -298,6 +308,8 @@ class GenUIConfig(BaseModel):
     btn_d: _StrictInt = Field(default=24, ge=0, le=27)
     sounds: bool = False
     min_refresh_seconds: _StrictInt = Field(default=60, ge=60, le=86400)
+    partial_refresh: bool = True
+    full_refresh_every: _StrictInt = Field(default=10, ge=1, le=100)
     mic_hw: str = Field(default="plughw:CARD=Device,DEV=0", min_length=1)
     speaker_hw: str = Field(default="plughw:CARD=sndrpigooglevoi,DEV=0", min_length=1)
 
@@ -311,7 +323,7 @@ class GenUIConfig(BaseModel):
             return stripped
         return value
 
-    @field_validator("units", mode="before")
+    @field_validator("units", "thinking_level", mode="before")
     @classmethod
     def _normalize_units(cls, value: Any) -> Any:
         if isinstance(value, str):
@@ -379,14 +391,14 @@ class GenUIConfig(BaseModel):
             cleaned.append(_validate_feed_url(trimmed))
         return cleaned
 
-    @field_validator("sounds", mode="before")
+    @field_validator("sounds", "partial_refresh", mode="before")
     @classmethod
-    def _normalize_sounds(cls, value: Any) -> bool:
+    def _normalize_bool_flags(cls, value: Any) -> bool:
         if isinstance(value, bool):
             return value
         if isinstance(value, str):
-            return _parse_bool("GENUI_SOUNDS", value)
-        raise ValueError(f"Invalid boolean for sounds: {value!r}")
+            return _parse_bool("boolean setting", value)
+        raise ValueError(f"Invalid boolean value: {value!r}")
 
     @model_validator(mode="after")
     def _validate_distinct_buttons(self) -> GenUIConfig:
@@ -417,11 +429,12 @@ class GenUIConfig(BaseModel):
         should_load = (
             (dotenv_path is not None) or (env is None) if load_dotenv is None else bool(load_dotenv)
         )
-        file_env: dict[str, str] = (
-            load_dotenv_file(dotenv_path if dotenv_path is not None else Path(".env"))
-            if should_load
-            else {}
-        )
+        if not should_load:
+            file_env: dict[str, str] = {}
+        elif dotenv_path is not None:
+            file_env = load_dotenv_file(dotenv_path)
+        else:
+            file_env = load_default_dotenv()
         source: Mapping[str, str] = os.environ if env is None else env
         merged: dict[str, str] = {**file_env, **dict(source)}
 
@@ -435,6 +448,7 @@ class GenUIConfig(BaseModel):
 
         str_fields = (
             ("GENUI_MODEL_ID", "model_id"),
+            ("GENUI_THINKING_LEVEL", "thinking_level"),
             ("GENUI_LOCATION", "location"),
             ("GENUI_UNITS", "units"),
             ("GENUI_DISPLAY_PROFILE", "display_profile"),
@@ -456,6 +470,7 @@ class GenUIConfig(BaseModel):
             ("GENUI_BTN_C", "btn_c"),
             ("GENUI_BTN_D", "btn_d"),
             ("GENUI_MIN_REFRESH_SECONDS", "min_refresh_seconds"),
+            ("GENUI_FULL_REFRESH_EVERY", "full_refresh_every"),
         )
         for var_name, field_name in int_fields:
             val = _get_non_empty(var_name)
@@ -465,6 +480,10 @@ class GenUIConfig(BaseModel):
         sounds_val = _get_non_empty("GENUI_SOUNDS")
         if sounds_val is not None:
             kwargs["sounds"] = _parse_bool("GENUI_SOUNDS", sounds_val)
+
+        partial_val = _get_non_empty("GENUI_PARTIAL_REFRESH")
+        if partial_val is not None:
+            kwargs["partial_refresh"] = _parse_bool("GENUI_PARTIAL_REFRESH", partial_val)
 
         feeds_val = _get_non_empty("GENUI_FEEDS")
         if feeds_val is not None:

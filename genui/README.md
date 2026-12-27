@@ -47,11 +47,11 @@ uv run --project genui genui render --mode prompt --prompt "A haiku about the ti
 
 Without uv: `PYTHONPATH=genui/src python -m genui render --offline`.
 
-On the Pi, install the hardware extras and push to the panel:
+On the Pi, install the hardware extras (`inky >= 2.8.0`, with Spectra 6 partial refresh support) and push to the panel:
 
 ```bash
-uv sync --project genui --extra pi --extra ai
-uv run --project genui genui render --push-inky
+uv sync --project genui --extra pi
+uv run --project genui --extra pi genui render --push-inky
 ```
 
 Outputs go to `genui_out/`: `ui_document.json`, `layout_trace.json`, `frame_hw.png`,
@@ -77,19 +77,20 @@ Common flags: `--display` (`inky-7.3`, `inky-5.7`, `inky-4.0`, `inky-13.3`, `aut
 | Button | Action |
 | --- | --- |
 | A | Next mode |
-| B | Refresh now |
+| B | Full refresh now (returns to ambient mode and clears partial-refresh paleness) |
 | C | Next visual style (editorial, swiss grid, poster) |
-| D | Voice prompt: records a short request and renders it (Pi only; returns "not available" in the web preview) |
+| D | One-shot voice prompt: records a short request and renders it (Pi only; returns "not available" in the web preview) |
 
 ## Configuration
 
 Copy `.env.example` to `genui/.env`. Shell variables win over `.env`.
 
-- `GEMINI_API_KEY`, `GENUI_MODEL_ID` (default `gemini-helium`). No key means deterministic mode.
+- `GEMINI_API_KEY`, `GENUI_MODEL_ID` (default `gemini-helium`), `GENUI_THINKING_LEVEL` (`minimal`/`low`/`medium`/`high`, default `low`). No key means deterministic mode.
 - `GENUI_LOCATION`, `GENUI_UNITS`, `GENUI_FEEDS`, `GENUI_CONTEXT_FILE`
 - `GENUI_DISPLAY_PROFILE`, `GENUI_ROTATION`, `GENUI_OUT_DIR`, `GENUI_CACHE_DIR`, `GENUI_CACHE_TTL_SECONDS`
 - `GENUI_BTN_A`–`GENUI_BTN_D`, `GENUI_SOUNDS`, `GENUI_MIN_REFRESH_SECONDS` (≥ 60, protects the panel),
-  `GENUI_MIC_HW`, `GENUI_SPEAKER_HW`
+  `GENUI_PARTIAL_REFRESH` (default `true`; uses `inky` `set_region()` on Spectra 6 when only part of the screen changed and skips unchanged frames),
+  `GENUI_FULL_REFRESH_EVERY` (default `10`), `GENUI_MIC_HW`, `GENUI_SPEAKER_HW`
 
 ## Preview server
 
@@ -103,13 +104,15 @@ mode/fixture, toggle offline, or type a prompt. JSON endpoints: `/api/state`, `/
 
 ## Running on boot
 
+Edit `<YOUR_USERNAME>` and `<YOUR_PROJECT_PATH>` in `genui/wall_e_ui.service`, then install:
+
 ```bash
 sudo cp genui/wall_e_ui.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now wall_e_ui.service
 ```
 
-The unit declares `Conflicts=wall-e.service`, so starting genui stops Project 1 (and vice versa).
+The unit declares `Conflicts=wall-e.service wall_e.service`, so starting genui stops Project 1 (and vice versa).
 
 ## Tests
 

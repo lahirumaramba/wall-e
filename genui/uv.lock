@@ -996,7 +996,7 @@ requires-dist = [
     { name = "google-genai", marker = "extra == 'ai'", specifier = ">=1.68.0" },
     { name = "gpiod", marker = "extra == 'pi'", specifier = ">=2.4.0" },
     { name = "gpiodevice", marker = "extra == 'pi'", specifier = ">=0.0.5" },
-    { name = "inky", marker = "extra == 'pi'", specifier = ">=2.3.0" },
+    { name = "inky", marker = "extra == 'pi'", specifier = ">=2.8.0" },
     { name = "pillow", specifier = ">=10.1.0" },
     { name = "pydantic", specifier = ">=2.7.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },

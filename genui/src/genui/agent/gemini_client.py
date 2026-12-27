@@ -26,11 +26,11 @@ class GeminiError(RuntimeError):
 
 
 def resolve_api_key(env: dict[str, str] | None = None) -> str | None:
-    """Return the Gemini key from the environment, falling back to ``./.env``."""
+    """Return the Gemini key from the environment, falling back to ``.env`` / ``genui/.env``."""
     if env is None:
-        from genui.config import load_dotenv_file
+        from genui.config import load_default_dotenv
 
-        source: dict[str, str] = {**load_dotenv_file(".env"), **os.environ}
+        source: dict[str, str] = {**load_default_dotenv(), **os.environ}
     else:
         source = env
     for name in ("GEMINI_RAW_API_KEY", "GEMINI_API_KEY"):
@@ -46,6 +46,7 @@ class GeminiClient:
     model_id: str
     timeout_s: float = DEFAULT_TIMEOUT_S
     url: str = API_URL
+    thinking_level: str | None = "low"
     calls: list[dict[str, Any]] = field(default_factory=list)
 
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -111,14 +112,27 @@ class GeminiClient:
                     "data": base64.b64encode(audio_path.read_bytes()).decode("ascii"),
                 },
             ]
-        body = {
+        body: dict[str, Any] = {
             "model": self.model_id,
             "system_instruction": system_instruction,
             "input": input_value,
             "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
             "store": False,
         }
-        payload = self._post(body)
+        if self.thinking_level:
+            body["generation_config"] = {"thinking_level": self.thinking_level}
+        try:
+            payload = self._post(body)
+        except GeminiError as exc:
+            if (
+                "generation_config" in body
+                and str(exc).startswith("HTTP 400")
+                and "thinking" in str(exc).lower()
+            ):
+                body.pop("generation_config", None)
+                payload = self._post(body)
+            else:
+                raise
         self.calls.append({"model": self.model_id, "status": payload.get("status")})
         text = self._output_text(payload).strip()
         if text.startswith("```"):

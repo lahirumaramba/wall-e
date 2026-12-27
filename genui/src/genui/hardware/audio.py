@@ -5,9 +5,12 @@ from __future__ import annotations
 import contextlib
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 SOUNDS_DIR = Path(__file__).resolve().parents[4] / "sounds"
+_CHIME_LOCK = threading.Lock()
+_active_chime: subprocess.Popen[bytes] | None = None
 
 
 def record_prompt(mic_hw: str, out_path: Path, seconds: int = 5) -> Path | None:
@@ -38,12 +41,18 @@ def record_prompt(mic_hw: str, out_path: Path, seconds: int = 5) -> Path | None:
 
 def play_chime(name: str, speaker_hw: str) -> None:
     """Fire-and-forget a chime from the shared ``sounds/`` folder (read-only)."""
+    global _active_chime
     path = SOUNDS_DIR / name
     if shutil.which("aplay") is None or not path.is_file():
         return
-    with contextlib.suppress(OSError):
-        subprocess.Popen(
-            ["aplay", "-q", "-D", speaker_hw, str(path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+    with _CHIME_LOCK:
+        if _active_chime is not None and _active_chime.poll() is None:
+            with contextlib.suppress(OSError):
+                _active_chime.terminate()
+                _active_chime.wait(timeout=0.5)
+        with contextlib.suppress(OSError):
+            _active_chime = subprocess.Popen(
+                ["aplay", "-q", "-D", speaker_hw, str(path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )

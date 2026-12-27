@@ -29,12 +29,26 @@ def run_daemon(config: GenUIConfig, args: argparse.Namespace) -> int:
     stop = threading.Event()
     actions: queue.Queue[str] = queue.Queue(maxsize=1)  # drop presses while busy
     sounds = args.sounds or config.sounds
-    inky = InkyHardwareBackend(config.min_refresh_seconds) if args.push_inky else None
+    inky = (
+        InkyHardwareBackend(
+            config.min_refresh_seconds,
+            partial_refresh=config.partial_refresh,
+            full_refresh_every=config.full_refresh_every,
+        )
+        if args.push_inky
+        else None
+    )
 
     hw_res = inky.detect_resolution() if inky else None
     profile = config.resolve_display_profile(hw_resolution=hw_res)
 
-    state: dict[str, Any] = {"mode": args.mode, "style": None, "prompt": None, "audio": None}
+    state: dict[str, Any] = {
+        "ambient_mode": args.mode,
+        "mode": args.mode,
+        "style": None,
+        "prompt": None,
+        "audio": None,
+    }
 
     def _signal(*_: Any) -> None:
         stop.set()
@@ -56,16 +70,24 @@ def run_daemon(config: GenUIConfig, args: argparse.Namespace) -> int:
     elif args.buttons:
         _log("buttons ignored with --once")
 
-    def _tick(reason: str) -> bool:
+    def _tick(
+        reason: str,
+        *,
+        force_full: bool = False,
+        mode_override: Mode | None = None,
+        audio_override: Path | None = None,
+    ) -> bool:
         if sounds:
             play_chime("processing.wav", config.speaker_hw)
+        active_mode = mode_override if mode_override is not None else state["mode"]
+        active_audio = audio_override if audio_override is not None else state["audio"]
         try:
             outcome = runtime.generate(
                 config,
-                state["mode"],
+                active_mode,
                 profile,
                 prompt=state["prompt"],
-                audio=state["audio"],
+                audio=active_audio,
                 fixture=args.fixture,
                 context_file=args.context_file,
                 offline=args.offline,
@@ -79,6 +101,9 @@ def run_daemon(config: GenUIConfig, args: argparse.Namespace) -> int:
                 out_dir=config.out_dir,
                 push_inky=inky is not None,
                 min_refresh_seconds=config.min_refresh_seconds,
+                partial_refresh=config.partial_refresh,
+                full_refresh_every=config.full_refresh_every,
+                force_full=force_full,
                 inky=inky,
             )
         except Exception as exc:
@@ -87,31 +112,46 @@ def run_daemon(config: GenUIConfig, args: argparse.Namespace) -> int:
                 play_chime("fail.wav", config.speaker_hw)
             return False
         summary = outcome.summary(config.out_dir)
-        _log(f"{reason}: [{summary['source']}] {summary['title']} push={summary['push']}")
+        push_info = summary["push"]
+        _log(f"{reason}: [{summary['source']}] {summary['title']} push={push_info}")
         if sounds:
-            play_chime("success.wav", config.speaker_hw)
+            if inky is None or push_info.get("pushed"):
+                play_chime("success.wav", config.speaker_hw)
+            elif push_info.get("skipped_reason") != "no visual changes":
+                play_chime("fail.wav", config.speaker_hw)
         return True
 
     def _handle(label: str) -> None:
         state["prompt"] = state["audio"] = None
         if label == "a":
-            current = state["mode"] if state["mode"] in AMBIENT_CYCLE else AMBIENT_CYCLE[-1]
-            state["mode"] = AMBIENT_CYCLE[(AMBIENT_CYCLE.index(current) + 1) % len(AMBIENT_CYCLE)]
+            cur_ambient = state["ambient_mode"]
+            current = cur_ambient if cur_ambient in AMBIENT_CYCLE else AMBIENT_CYCLE[-1]
+            next_mode = AMBIENT_CYCLE[(AMBIENT_CYCLE.index(current) + 1) % len(AMBIENT_CYCLE)]
+            state["ambient_mode"] = next_mode
+            state["mode"] = next_mode
             state["style"] = None
+            _tick("button A")
+        elif label == "b":
+            state["mode"] = state["ambient_mode"]
+            _tick("button B", force_full=True)
         elif label == "c":
             cur = state["style"] or "editorial"
             state["style"] = STYLES[(STYLES.index(cur) + 1) % len(STYLES)]
+            _tick("button C")
         elif label == "d":
             if sounds:
                 play_chime("activate.wav", config.speaker_hw)
             wav = record_prompt(config.mic_hw, Path(config.cache_dir) / "voice_prompt.wav")
             if wav is None:
                 _log("voice capture unavailable")
+                if sounds:
+                    play_chime("fail.wav", config.speaker_hw)
                 return
-            state["mode"], state["audio"] = Mode.PROMPT, wav
-        _tick(f"button {label.upper()}")
+            _tick("button D", mode_override=Mode.PROMPT, audio_override=wav)
+        else:
+            _tick(f"button {label.upper()}")
 
-    if not _tick("startup") and args.once:
+    if not _tick("startup", force_full=True) and args.once:
         return 1
     if args.once:
         return 0
@@ -123,6 +163,8 @@ def run_daemon(config: GenUIConfig, args: argparse.Namespace) -> int:
             label = actions.get(timeout=min(timeout, 0.5))
         except queue.Empty:
             if time.monotonic() >= next_at:
+                state["mode"] = state["ambient_mode"]
+                state["prompt"] = state["audio"] = None
                 _tick("scheduled")
                 next_at = time.monotonic() + interval
             continue

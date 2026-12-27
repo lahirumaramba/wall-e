@@ -154,7 +154,9 @@ def synthesize_ui(
         key = api_key or resolve_api_key()
         if not key:
             return _fallback("GEMINI_API_KEY not set; using deterministic layout")
-        client = GeminiClient(api_key=key, model_id=config.model_id)
+        client = GeminiClient(
+            api_key=key, model_id=config.model_id, thinking_level=config.thinking_level
+        )
 
     target_mode = mode
     sections: list[str] | None = None
