@@ -218,27 +218,28 @@ def compose_weather(ctx: ContextBundle) -> SurfaceDocument:
         high_low=hl,
         accent="red" if severe else None,
     )
+    facts = b.add(
+        "key_value_list",
+        "wx-facts",
+        compact=True,
+        items=[
+            {
+                "key": "Wind",
+                "value": _t(f"{round(w.wind_speed)} {speed} {w.wind_direction or ''}", 80),
+            },
+            {"key": "Humidity", "value": f"{w.humidity_pct}%"},
+            {"key": "Rain chance", "value": f"{w.precip_probability}%"},
+        ],
+    )
     left_children = [hero]
     banner = _alert_banner(b, w)
     if banner:
-        left_children.append(banner)
+        left_children.extend([banner, facts])
+        left_weights = [1.2, 0.75, 0.95]
     else:
-        left_children.append(
-            b.add(
-                "key_value_list",
-                "wx-facts",
-                compact=True,
-                items=[
-                    {
-                        "key": "Wind",
-                        "value": _t(f"{round(w.wind_speed)} {speed} {w.wind_direction or ''}", 80),
-                    },
-                    {"key": "Humidity", "value": f"{w.humidity_pct}%"},
-                    {"key": "Rain chance", "value": f"{w.precip_probability}%"},
-                ],
-            )
-        )
-    left = b.add("column", "left", children=left_children, gap=10, weights=[1.4, 1.0])
+        left_children.append(facts)
+        left_weights = [1.4, 1.0]
+    left = b.add("column", "left", children=left_children, gap=10, weights=left_weights)
 
     right_children: list[str] = []
     hours = w.hourly[:12]

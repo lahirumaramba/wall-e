@@ -401,8 +401,6 @@ def _paint_header(
                 line,
                 sub_font,
                 fg,
-                stippled=True,
-                stipple_density=3,
                 phase_x=px,
                 phase_y=py,
             )
@@ -439,6 +437,9 @@ def _paint_text(
 ) -> None:
     w, h = sub.width, sub.height
     fg_ink, is_stippled = resolve_ink(comp.color, theme, bg)
+    # Never stipple thin body/caption/mono text on 1-bit e-ink; keep letters razor-sharp.
+    if is_stippled and comp.variant not in ("display", "h1"):
+        is_stippled = False
     if not is_stippled:
         fg_ink = ensure_visible_ink(fg_ink, bg)
 
@@ -541,7 +542,6 @@ def _paint_badge(
         label_txt,
         font,
         pill_fg,
-        stippled=fg_stippled,
         phase_x=px,
         phase_y=py,
     )
@@ -558,9 +558,6 @@ def _paint_banner(
 ) -> None:
     w, h = sub.width, sub.height
     draw = _new_draw(sub)
-    full = _safe_box(0, 0, w, h)
-    if full is None:
-        return
 
     severity_map: dict[str, tuple[Ink, Ink, Ink]] = {
         "info": (Ink.BLUE, Ink.WHITE, Ink.BLUE),
@@ -572,53 +569,63 @@ def _paint_banner(
     if fill_ink == bg:
         border_ink = contrasting_ink(bg)
 
-    radius = 0 if theme.style == "swiss_grid" else min(scale_px(4, scale), min(w, h) // 4)
-    bw = scale_px(2, scale) if (comp.severity == "warn" or fill_ink == bg) else 1
-    draw.rounded_rectangle(
-        full, radius=radius, fill=int(fill_ink), outline=int(border_ink), width=bw
-    )
-
     pad_x = min(scale_px(10, scale), max(2, w // 10))
-    pad_y = min(scale_px(6, scale), max(1, h // 6))
-    tx = pad_x
-    if comp.icon:
-        icon_sz = min(h - 2 * pad_y, scale_px(22, scale))
-        if icon_sz >= 8 and tx + icon_sz < w:
-            draw_icon(
-                sub,
-                comp.icon,
-                tx,
-                max(0, (h - icon_sz) // 2),
-                icon_sz,
-                fg=fg_ink,
-                bg=fill_ink,
-                accent=fg_ink,
-                phase_x=px,
-                phase_y=py,
-            )
-            tx += icon_sz + scale_px(8, scale)
-
+    pad_y = min(scale_px(8, scale), max(1, h // 6))
+    icon_sz = min(max(0, h - 2 * pad_y), scale_px(22, scale)) if comp.icon else 0
+    tx = pad_x + (icon_sz + scale_px(8, scale) if icon_sz >= 8 and pad_x + icon_sz < w else 0)
     text_w = max(0, w - tx - pad_x)
+
     title_font = get_font("sans", "bold", scale_font_size(15, scale, min_px=9))
     title_lh = line_height(title_font, 1.18)
     detail_font = get_font("sans", "regular", scale_font_size(12, scale, min_px=8))
     detail_lh = line_height(detail_font, 1.18)
+    detail_gap = scale_px(3, scale)
 
-    y = pad_y
     t_lines, _ = wrap_text(comp.title, title_font, text_w, max_lines=2)
+    d_lines: list[str] = []
+    if comp.detail:
+        d_lines, _ = wrap_text(comp.detail, detail_font, text_w, max_lines=2)
+
+    text_block_h = len(t_lines) * title_lh + (
+        detail_gap + len(d_lines) * detail_lh if d_lines else 0
+    )
+    content_h = max(text_block_h, icon_sz if icon_sz >= 8 else 0)
+    banner_h = min(h, max(min(h, scale_px(34, scale)), content_h + 2 * pad_y))
+    box = _safe_box(0, 0, w, banner_h)
+    if box is None:
+        return
+
+    radius = 0 if theme.style == "swiss_grid" else min(scale_px(5, scale), min(w, banner_h) // 4)
+    bw = scale_px(2, scale) if (comp.severity == "warn" or fill_ink == bg) else 1
+    draw.rounded_rectangle(
+        box, radius=radius, fill=int(fill_ink), outline=int(border_ink), width=bw
+    )
+
+    if comp.icon and icon_sz >= 8 and pad_x + icon_sz < w:
+        draw_icon(
+            sub,
+            comp.icon,
+            pad_x,
+            max(0, (banner_h - icon_sz) // 2),
+            icon_sz,
+            fg=fg_ink,
+            bg=fill_ink,
+            accent=fg_ink,
+            phase_x=px,
+            phase_y=py,
+        )
+
+    y = max(pad_y, (banner_h - text_block_h) // 2)
     for line in t_lines:
-        if y >= h - pad_y:
+        if y >= banner_h - pad_y:
             break
         draw_crisp_text(sub, (tx, y), line, title_font, fg_ink)
         y += title_lh
 
-    detail_gap = scale_px(2, scale)
-    if comp.detail and y + detail_gap + detail_lh <= h:
+    if d_lines and y + detail_gap + detail_lh <= banner_h:
         y += detail_gap
-        max_d = max(1, min(2, (h - y) // max(1, detail_lh)))
-        d_lines, _ = wrap_text(comp.detail, detail_font, text_w, max_lines=max_d)
         for line in d_lines:
-            if y >= h:
+            if y >= banner_h:
                 break
             draw_crisp_text(sub, (tx, y), line, detail_font, fg_ink)
             y += detail_lh
@@ -786,8 +793,6 @@ def _paint_kpi_metric(
         lbl_txt,
         label_font,
         fg,
-        stippled=True,
-        stipple_density=3,
         phase_x=px,
         phase_y=py,
     )
@@ -795,31 +800,32 @@ def _paint_kpi_metric(
     if y >= h:
         return
 
-    # Auto-step down hero value font size if value + unit overflows width
-    unit_font = get_font("sans", "regular", scale_font_size(13, scale, min_px=9))
+    # Auto-step down hero value font size if value + unit overflows width or height
+    unit_font = get_font("sans", "regular", scale_font_size(14, scale, min_px=9))
     unit_w = (measure_text(comp.unit, unit_font)[0] + scale_px(4, scale)) if comp.unit else 0
+    delta_font = get_font("sans", "bold", scale_font_size(11, scale, min_px=8))
+    delta_reserve = (line_height(delta_font, 1.15) + scale_px(2, scale)) if comp.delta else 0
 
     chosen_val_font = get_font("sans", "bold", scale_font_size(14, scale, min_px=9))
-    for base_sz in (28, 22, 18, 14):
+    for base_sz in (36, 30, 24, 18, 14):
         cand = get_font("sans", "bold", scale_font_size(base_sz, scale, min_px=9))
-        if measure_text(comp.value, cand)[0] + unit_w <= w:
+        cand_lh = line_height(cand, 1.10)
+        if measure_text(comp.value, cand)[0] + unit_w <= w and y + cand_lh + delta_reserve <= h + 2:
             chosen_val_font = cand
             break
 
     val_ink, val_stippled = resolve_ink(comp.value_color, theme, bg)
-    if not val_stippled:
-        val_ink = ensure_visible_ink(val_ink, bg)
+    val_ink = ensure_visible_ink(val_ink, bg)
 
     val_txt, _ = truncate_line(comp.value, chosen_val_font, max(0, w - unit_w))
     vw, vh = measure_text(val_txt, chosen_val_font)
-    val_lh = line_height(chosen_val_font, 1.12)
+    val_lh = line_height(chosen_val_font, 1.10)
     draw_crisp_text(
         sub,
         (0, y),
         val_txt,
         chosen_val_font,
         val_ink,
-        stippled=val_stippled,
         phase_x=px,
         phase_y=py,
     )
@@ -832,16 +838,12 @@ def _paint_kpi_metric(
 
     y += val_lh + scale_px(2, scale)
     if comp.delta and y < h:
-        delta_font = get_font("sans", "bold", scale_font_size(11, scale, min_px=8))
         if comp.delta_tone == "positive":
             d_ink = ensure_visible_ink(Ink.GREEN, bg)
-            d_stip = False
         elif comp.delta_tone == "negative":
             d_ink = ensure_visible_ink(Ink.RED, bg)
-            d_stip = False
         else:
-            d_ink = fg
-            d_stip = True
+            d_ink = _safe_accent_text_ink(accent_ink, bg)
         d_txt, _ = truncate_line(comp.delta, delta_font, w)
         draw_crisp_text(
             sub,
@@ -849,8 +851,6 @@ def _paint_kpi_metric(
             d_txt,
             delta_font,
             d_ink,
-            stippled=d_stip,
-            stipple_density=3,
             phase_x=px,
             phase_y=py,
         )
@@ -931,8 +931,6 @@ def _paint_weather_hero(
             m_txt,
             meta_font,
             fg,
-            stippled=True,
-            stipple_density=3,
             phase_x=px,
             phase_y=py,
         )
@@ -1383,8 +1381,6 @@ def _paint_checklist(
                 fg,
                 align="right",
                 box_width=w,
-                stippled=True,
-                stipple_density=3,
                 phase_x=px,
                 phase_y=py,
             )
@@ -1400,11 +1396,15 @@ def _paint_checklist(
             item_txt,
             item_font,
             text_ink,
-            stippled=is_done,
-            stipple_density=3 if is_done else None,
             phase_x=px,
             phase_y=py,
         )
+        if is_done and item_txt:
+            tw, th = measure_text(item_txt, item_font)
+            strike_y = min(h - 1, y + max(1, th // 2))
+            strike_x1 = min(w - 1, tx + tw)
+            if strike_x1 > tx:
+                draw.line([(tx, strike_y), (strike_x1, strike_y)], fill=int(text_ink), width=1)
         y += row_pitch
 
 
@@ -1488,7 +1488,6 @@ def _paint_timeline(
                 )
 
         # Left time column
-        is_past = ev.status == "past"
         is_now = ev.status == "now"
         t_font_use = time_bold if is_now else time_font
         t_txt, _ = truncate_line(ev.time, t_font_use, time_w)
@@ -1499,8 +1498,6 @@ def _paint_timeline(
             t_txt,
             t_font_use,
             t_ink,
-            stippled=is_past,
-            stipple_density=3 if is_past else None,
             phase_x=px,
             phase_y=py,
         )
@@ -1515,8 +1512,6 @@ def _paint_timeline(
                 et_txt,
                 title_f,
                 fg,
-                stippled=is_past,
-                stipple_density=3 if is_past else None,
                 phase_x=px,
                 phase_y=py,
             )
@@ -1528,8 +1523,6 @@ def _paint_timeline(
                     st_txt,
                     sub_font,
                     fg,
-                    stippled=True,
-                    stipple_density=3,
                     phase_x=px,
                     phase_y=py,
                 )
@@ -1589,18 +1582,15 @@ def _paint_key_value_list(
             k_txt,
             key_font,
             fg,
-            stippled=True,
-            stipple_density=3,
             phase_x=px,
             phase_y=py,
         )
 
         if item.value_color is not None:
-            v_ink, v_stip = resolve_ink(item.value_color, theme, bg)
-            if not v_stip:
-                v_ink = _safe_accent_text_ink(v_ink, bg)
+            v_ink, _ = resolve_ink(item.value_color, theme, bg)
+            v_ink = _safe_accent_text_ink(v_ink, bg)
         else:
-            v_ink, v_stip = fg, False
+            v_ink = fg
 
         draw_crisp_text(
             sub,
@@ -1610,7 +1600,6 @@ def _paint_key_value_list(
             v_ink,
             align="right",
             box_width=inner_w,
-            stippled=v_stip,
             phase_x=px,
             phase_y=py,
         )

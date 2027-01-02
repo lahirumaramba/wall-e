@@ -995,9 +995,9 @@ class _LayoutSolver:
     def _measure_kpi(self, comp: KpiMetricComponent) -> _IntrinsicMetrics:
         label_font = get_font("sans", "bold", self._sf(11, min_px=8))
         label_lh = line_height(label_font, 1.15)
-        val_px = self._sf(28, min_px=14)
+        val_px = self._sf(34, min_px=14)
         val_font = get_font("sans", "bold", val_px)
-        val_lh = line_height(val_font, 1.12)
+        val_lh = line_height(val_font, 1.10)
         unit_font = get_font("sans", "regular", self._sf(13, min_px=9))
         delta_font = get_font("sans", "bold", self._sf(11, min_px=8))
         delta_lh = line_height(delta_font, 1.15)
